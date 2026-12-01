@@ -7,6 +7,12 @@ export const fulfillmentScopes = {
 
 export const isPosOrder = order => String(order?.sourceName || order?.orderSourceName || "").trim().toLowerCase() === "pos";
 
+export function isStorePickup(order) {
+  // PICKUP_POINT is a courier collection point, not pickup at our store.
+  return order.fulfillmentOrders?.nodes?.some(group => group.deliveryMethod?.methodType === "PICK_UP") ||
+    ["pick-up", "pick_up", "pickup"].includes(String(order.shippingLine?.deliveryCategory || "").toLowerCase());
+}
+
 export function matchesFulfillmentScope(order, scope) {
   if (isPosOrder(order)) return false;
   if (scope === "all") return true;

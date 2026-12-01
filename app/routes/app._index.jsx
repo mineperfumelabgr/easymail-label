@@ -3,11 +3,12 @@ import {cancelAcsLabel} from "../services/acs-cancellation.server";
 import {runAcsTrackingSync} from "../services/acs-tracking-sync.server";
 import {printAcsPickupList,getAcsPickupLists, extractPickupLists, issueAcsPickupList, extractIssuePickupListResult, makeAcsPickupListPdfUrl} from "../services/acs.server";
 import { orderCod } from "../services/order-cod";
-import {fulfillmentScopes, matchesFulfillmentScope, fulfillmentLabel, isPosOrder, orderIdentity, matchesOrderSearch} from "../services/order-display";
+import {fulfillmentScopes, matchesFulfillmentScope, fulfillmentLabel, isPosOrder, isStorePickup, orderIdentity, matchesOrderSearch} from "../services/order-display";
 import {withOrderContacts, matchingShopifyOrders, shipmentSearchWhere, enrichShipmentOrders, shopifyOrderSearchFilter} from "../services/shopify-order-details.server";
 import {acsShipmentDate,newestShipmentsFirst} from "../services/shipment-date";
 import {shipmentStatus,trackingStatusFilters,matchesTrackingStatus,trackingStatusWhere} from "../services/shipment-status";
 import {OrderIdentity} from "../components/OrderIdentity";
+import {OrderSelection, SelectAllOrders, StorePickupNotice} from "../components/OrderSelection";
 import {TrackingNumber} from "../components/TrackingNumber";
 import {TrackingStatusChips} from "../components/TrackingStatusChips";
 import {finalizeGenikiDay} from "../services/geniki-handover.server";
@@ -102,9 +103,10 @@ export async function loader({ request }) {
       const filter=["-source_name:pos",scope!=="all"?"-status:cancelled":"",scopes[scope],shopifyOrderSearchFilter(query)].filter(Boolean).join(" ");
       const target=[50,100,150,200].includes(limit)?limit:50, collected=[];
       let cursor=p.get("after"),pageInfo={hasNextPage:false};
-      const queryFor=fields=>`query($after:String,$filter:String,$limit:Int!){orders(first:$limit,after:$after,sortKey:CREATED_AT,reverse:true,query:$filter){pageInfo{endCursor hasNextPage} nodes{id name sourceName acsVoucher:metafield(namespace:"acs",key:"voucher_number"){value} acsPieces:metafield(namespace:"acs",key:"pieces"){value} acsPickup:metafield(namespace:"acs",key:"pickup_date"){value} displayFulfillmentStatus test tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields} cancelledAt}}}`;
-      for(let page=0;page<8 && collected.length<target;page++){
-        const batch=await withOrderContacts(admin,queryFor,{after:cursor,filter,limit:Math.min(50,target-collected.length)});
+      const queryFor=fields=>`query($after:String,$filter:String,$limit:Int!){orders(first:$limit,after:$after,sortKey:CREATED_AT,reverse:true,query:$filter){pageInfo{endCursor hasNextPage} nodes{id name sourceName shippingLine{deliveryCategory} fulfillmentOrders(first:10){nodes{deliveryMethod{methodType}}} acsVoucher:metafield(namespace:"acs",key:"voucher_number"){value} acsPieces:metafield(namespace:"acs",key:"pieces"){value} acsPickup:metafield(namespace:"acs",key:"pickup_date"){value} displayFulfillmentStatus test tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields} cancelledAt}}}`;
+      // Delivery methods add nested query cost; keep each request below Shopify's limit.
+      for(let page=0;page<16 && collected.length<target;page++){
+        const batch=await withOrderContacts(admin,queryFor,{after:cursor,filter,limit:Math.min(25,target-collected.length)});
         contactAccessLimited ||= batch.contactAccessLimited;
         collected.push(...batch.data.orders.nodes.filter(order=>matchesFulfillmentScope(order,scope)));
         pageInfo=batch.data.orders.pageInfo;
@@ -616,16 +618,7 @@ export default function Workspace() {
                     <thead>
                       <tr>
                         <th>
-                          <input
-                            type="checkbox"
-                            aria-label="Select all visible"
-                            onChange={(e) => {
-                              for (const box of e.target.form.querySelectorAll(
-                                'input[name="selected"]:enabled',
-                              ))
-                                box.checked = e.target.checked;
-                            }}
-                          />
+                          <SelectAllOrders/>
                         </th>
                         <th>Order</th>
                         <th>Country</th>
@@ -641,19 +634,13 @@ export default function Workspace() {
                     </thead>
                     <tbody>
                       {(view === "orders" ? orders : rows).map((r) => (
-                        <tr key={r.id}>
+                        <tr key={r.id} className={view==="orders" && isStorePickup(r)?"store-pickup-row":undefined}>
                           <td>
-                            <input
-                              type="checkbox"
-                              name="selected"
-                              data-fulfilled={r.displayFulfillmentStatus==="FULFILLED"}
-                              value={r.id}
-                              aria-label={"Select " + (r.name || r.orderName)}
-                              disabled={(view==="orders" && ((!r.shippingAddress && r.displayFulfillmentStatus!=="FULFILLED") || r.cancelledAt || r.displayFulfillmentStatus==="ON_HOLD")) || view==="tracking" && (r.status==="Cancelled" || (sandbox && r.carrier==="ACS"))}
-                            />
+                            <OrderSelection row={r} view={view} sandbox={sandbox}/>
                           </td>
                           <td>
                             <OrderIdentity row={r} shop={shop}/>
+                            {view==="orders" && isStorePickup(r) && <StorePickupNotice/>}
                             <input type="hidden" name={"name-"+r.id} value={r.name||r.orderName}/>
                             {view==="orders" && <div className="order-tags"><span className="fulfillment-chip" data-status={r.cancelledAt?"CANCELLED":r.displayFulfillmentStatus}>{fulfillmentLabel(r)}</span>{r.tags.map(tag=><span key={tag} className="order-tag" data-tone={/error|return/i.test(tag)?"red":/cod/i.test(tag)?"gold":/pre.?order/i.test(tag)?"blue":"purple"}>{tag}</span>)}</div>}
                             {view!=="orders" && <small>{r.addressPreview || "—"}</small>}
