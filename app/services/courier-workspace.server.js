@@ -166,7 +166,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
         Services: codAmount > 0 ? "ΑΜ" : "",
         CodAmount: codAmount,
         InsAmount: 0,
-        ReceivedDate: new Date().toISOString(),
+        ReceivedDate: (options.pickupDate || todayYMD()) + "T12:00:00",
       }).catch(async error=>{if(/^70[0-6]$/.test(error.genikiCode))await db.courierShipment.deleteMany({where:{id:row.id,voucher:null}});throw error});
       voucher = r.Voucher;
       jobId = r.JobId;

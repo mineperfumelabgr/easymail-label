@@ -3,6 +3,7 @@ import {cancelAcsLabel} from "../services/acs-cancellation.server";
 import {runAcsTrackingSync} from "../services/acs-tracking-sync.server";
 import {printAcsPickupList,getAcsPickupLists, extractPickupLists, issueAcsPickupList, extractIssuePickupListResult, makeAcsPickupListPdfUrl} from "../services/acs.server";
 import { orderCod } from "../services/order-cod";
+import {batchPickupDate} from "../services/batch-pickup-date";
 import {fulfillmentScopes, matchesFulfillmentScope, fulfillmentLabel, isPosOrder, isStorePickup, orderIdentity, matchesOrderSearch} from "../services/order-display";
 import {withOrderContacts, matchingShopifyOrders, shipmentSearchWhere, enrichShipmentOrders, shopifyOrderSearchFilter} from "../services/shopify-order-details.server";
 import {acsShipmentDate,newestShipmentsFirst} from "../services/shipment-date";
@@ -29,7 +30,7 @@ import { syncGenikiFulfillment } from "../services/geniki-operations.server";
 import { PDFDocument } from "pdf-lib";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
-import { adminGraphql, parseCodAmountOverride, parsePickupDate } from "../services/acs-create-label.server";
+import { adminGraphql, parseCodAmountOverride } from "../services/acs-create-label.server";
 import {
   defaults,
   issue,
@@ -356,7 +357,7 @@ export async function action({ request }) {
         const mode=f.get("cod-"+id);
         if (mode==="yes" && !String(f.get("amount-"+id)||"").trim()) throw new Error("Enter the COD amount to collect.");
         const r = await issue(admin, shop, id, carrier, weight, {
-          employeeName:employee.name,pieces,pickupDate:carrier==="ACS"?parsePickupDate(f.get("pickup-"+id)):null,
+          employeeName:employee.name,pieces,pickupDate:batchPickupDate(f,id,athensDay(new Date())),
           codOverride:mode==="yes"?true:mode==="no"?false:null,
           codAmount:mode==="yes"?parseCodAmountOverride(f.get("amount-"+id)):null,
         });
@@ -470,6 +471,8 @@ export default function Workspace() {
   const [p] = useSearchParams(),
     [choices, setChoices] = useState({});
   const [employeeWarning,setEmployeeWarning]=useState("");
+  const [pickupDate,setPickupDate]=useState(date);
+  const [pickupOverrides,setPickupOverrides]=useState({});
   const employeeAlert=useRef(null);
   useEffect(()=>{
     setEmployeeWarning(result?.fieldErrors?.employee || "");
@@ -601,6 +604,7 @@ export default function Workspace() {
                     <>
                       {employeeWarning && <div className="preparation-warning" role="alert" tabIndex={-1} ref={employeeAlert}><strong>Choose an employee to continue</strong><span>{employeeWarning}</span></div>}
                       <label>Prepared by <select name="employee" defaultValue="" aria-invalid={Boolean(employeeWarning)} onChange={()=>setEmployeeWarning("")}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+                      <label>Batch pickup date <input type="date" name="batchPickupDate" min={date} value={pickupDate} required onChange={e=>setPickupDate(e.target.value)}/><small>ACS + Geniki · individual dates below take priority</small></label>
                       <button name="intent" value="both">Prepare packing slips + vouchers</button><button name="intent" value="packing" formNoValidate>Print packing slips only</button><button name="intent" value="issue">Prepare vouchers only</button>
                     </>
                   ) : view === "daily" ? (
@@ -686,9 +690,10 @@ export default function Workspace() {
                               <CustomerReturnLink row={r.label} params={p}/>
                             </td>:view==="orders"?<td><div className="parcel-controls">
                             <label>Parcels <select name={"pieces-"+r.id} defaultValue="1">{[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}</select></label>
-                            {(choices[r.id]||rules[r.shippingAddress?.countryCodeV2])==="Geniki"?<label>Total kg <input type="number" name={"weight-"+r.id} step=".01" min=".01" defaultValue="1"/></label>:<details><summary>ACS options</summary>
-                            <label>Pickup <input type="date" name={"pickup-"+r.id} defaultValue={date}/></label>
-                            </details>}
+                            {(choices[r.id]||rules[r.shippingAddress?.countryCodeV2])==="Geniki" && <label>Total kg <input type="number" name={"weight-"+r.id} step=".01" min=".01" defaultValue="1"/></label>}
+                            <label>Pickup <input type="date" min={date} value={pickupOverrides[r.id] ?? pickupDate} onChange={e=>setPickupOverrides({...pickupOverrides,[r.id]:e.target.value})}/></label>
+                            <input type="hidden" name={"pickup-"+r.id} value={pickupOverrides[r.id] || ""}/>
+                            {pickupOverrides[r.id] && <button type="button" onClick={()=>setPickupOverrides({...pickupOverrides,[r.id]:undefined})}>Use batch date</button>}
                             {r.shippingAddress?.countryCodeV2==="GR" && <OrderCollection order={r}/>}
                             </div></td>:<td>{r.preparedBy||"—"} · {r.pieces||r.labels?.length||"—"}</td>}
                           {view !== "orders" && (
