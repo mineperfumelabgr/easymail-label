@@ -49,14 +49,31 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
     if (!current) throw new Error("Review voucher history in Daily Labels.");
     row=current;
   }
-  if (row && row.carrier !== carrier)
+  if (row && row.status !== "Cancelled" && row.carrier !== carrier)
     throw new Error("Order already assigned to " + row.carrier);
   if (carrier === "Geniki" && order.acs?.value)
     throw new Error("An ACS voucher already exists");
   if (testShipment && carrier === "ACS")
     throw new Error("ACS is configured for real shipments");
-  if (row?.status === "Cancelled")
-    throw new Error("Voucher cancelled. Review this order before reissuing.");
+  const cancelledVoucher = row?.status === "Cancelled" ? row : !row && order.acs?.value
+    ? await db.courierShipment.findFirst({where:{shop,environment,sourceOrderId:orderId,status:"Cancelled",voucher:order.acs.value}}) : null;
+  if (cancelledVoucher) {
+    if (order.acs?.value && order.acs.value !== cancelledVoucher.voucher)
+      throw new Error("A different ACS voucher is attached to this order. Review Daily Labels before reissuing.");
+    const active = await db.courierShipment.findFirst({where:{shop,environment,
+      OR:[{orderId},{sourceOrderId:orderId}],voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}}});
+    if (active) throw new Error("An active voucher already exists for this order. Review Daily Labels before reissuing.");
+    // Keep the cancelled shipment intact for history, freeing the unique order
+    // slot for a fresh request. The conditional update claims this transition.
+    if (row) {
+    const archived = await db.courierShipment.updateMany({
+      where:{id:row.id,shop,orderId,environment,status:"Cancelled"},
+      data:{orderId:"cancelled:"+row.id,sourceOrderId:orderId},
+    });
+    if (!archived.count) throw new Error("This shipment changed. Reload the order before preparing it again.");
+    row = null;
+    }
+  }
   if (row?.voucher && (carrier === "ACS" || row.fulfillmentId)) return row;
   const api = testShipment ? genikiSandbox : genikiLive;
   let key;
@@ -117,6 +134,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
       beforeSubmit:()=>{submitted=true},
       admin,
       orderGid: orderId,
+      forceNew: Boolean(cancelledVoucher),
       requestedPickupDate: options.pickupDate || todayYMD(),
       pieces: options.pieces || 1,
       codOverride: codAmount > 0,
