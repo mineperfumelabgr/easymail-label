@@ -604,7 +604,13 @@ export default function Workspace() {
                     <>
                       {employeeWarning && <div className="preparation-warning" role="alert" tabIndex={-1} ref={employeeAlert}><strong>Choose an employee to continue</strong><span>{employeeWarning}</span></div>}
                       <label>Prepared by <select name="employee" defaultValue="" aria-invalid={Boolean(employeeWarning)} onChange={()=>setEmployeeWarning("")}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-                      <label>Batch pickup date <input type="date" name="batchPickupDate" min={date} value={pickupDate} required onChange={e=>setPickupDate(e.target.value)}/><small>ACS + Geniki · individual dates below take priority</small></label>
+                      <details className="pickup-date-toggle">
+                        <summary>Change pickup date{pickupDate!==date && pickupDate && <span> · {pickupDate}</span>}</summary>
+                        <div className="pickup-date-panel">
+                          <label>Batch pickup date <input type="date" name="batchPickupDate" min={date} value={pickupDate} required onInvalid={e=>{e.currentTarget.closest("details").open=true;}} onChange={e=>setPickupDate(e.target.value)}/></label>
+                          <small>Defaults to today (Greece time). Applies to new ACS + Geniki vouchers. Individual dates below take priority.</small>
+                        </div>
+                      </details>
                       <button name="intent" value="both">Prepare packing slips + vouchers</button><button name="intent" value="packing" formNoValidate>Print packing slips only</button><button name="intent" value="issue">Prepare vouchers only</button>
                     </>
                   ) : view === "daily" ? (

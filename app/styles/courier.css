@@ -124,6 +124,13 @@
 .shipping-console>section{border-color:#d3dbea;border-top:4px solid var(--accent);border-radius:12px}
 .shipping-console h2{font-size:24px;color:#1e2d49}
 .shipping-console .controls{padding:12px 0;gap:10px}
+.courier .pickup-date-toggle summary{cursor:pointer;list-style:none;border:1px solid #bbc6d6;border-radius:7px;padding:8px 12px;color:#314779;background:#f4f6fb;font-size:13px;font-weight:600;min-height:36px;box-sizing:border-box}
+.courier .pickup-date-toggle summary::-webkit-details-marker{display:none}
+.courier .pickup-date-toggle summary::before{content:"▸";display:inline-block;margin-right:6px}
+.courier .pickup-date-toggle[open] summary::before{transform:rotate(90deg)}
+.courier .pickup-date-panel{display:grid;gap:8px;margin-top:8px;padding:12px;background:#f4f6fb;border:1px solid #d5dcec;border-radius:7px;max-width:320px}
+.courier .pickup-date-panel label{display:grid;gap:5px}
+.courier .pickup-date-panel small{line-height:1.5;color:#52617b}
 .shipping-console .controls nav{gap:3px;border:1px solid #d5dcec;background:#f2f4fa;border-radius:10px;padding:3px}
 .shipping-console .controls nav a{color:#435371}.shipping-console .controls nav a[aria-current="page"]{background:white;color:#2d4385;box-shadow:0 1px 5px #28365326}
 .shipping-console button{background:var(--accent);border-color:var(--accent)}
