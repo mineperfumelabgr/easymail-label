@@ -9,3 +9,7 @@ description = "Print the MINE gift exchange receipt from a POS order"
 [[extensions.targeting]]
 target = "pos.order-details.action.menu-item.render"
 module = "./src/PrintGiftExchange.jsx"
+
+[[extensions.targeting]]
+target = "pos.purchase.post.action.menu-item.render"
+module = "./src/PrintGiftExchange.jsx"
