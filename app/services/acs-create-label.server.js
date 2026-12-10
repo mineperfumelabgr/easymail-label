@@ -110,8 +110,10 @@ export async function getAcsOrder(admin, orderGid) {
           phone
           email
         }
+        displayFulfillmentStatus
         fulfillments(first: 10) {
           id
+          status
           trackingInfo { company number url }
         }
         fulfillmentOrders(first: 10) {
@@ -150,9 +152,8 @@ function extractMetafields(order) {
 function normalizeFulfillments(order) {
   const f = order?.fulfillments;
   if (!f) return [];
-  if (Array.isArray(f)) return f.filter(Boolean);
-  if (f?.edges) return (f.edges || []).map((e) => e?.node).filter(Boolean);
-  return [];
+  const all = Array.isArray(f) ? f : (f.edges || []).map(e => e?.node);
+  return all.filter(item => item && !["CANCELLED", "FAILURE", "ERROR"].includes(item.status));
 }
 
 async function setMetafields(admin, ownerId, items) {
@@ -255,6 +256,46 @@ trackingInfo: buildAcsTrackingPayload(trackingNumbers),
     errs: j?.data?.fulfillmentCreateV2?.userErrors || [],
     newId: j?.data?.fulfillmentCreateV2?.fulfillment?.id || null,
   };
+}
+
+export async function syncAcsOrderFulfillment(admin, order, numbersOrdered) {
+  const unfulfilled = order.displayFulfillmentStatus === "UNFULFILLED";
+  const existingTracking = unfulfilled ? [] : getExistingTrackingNumbers(order);
+  const mergedTracking = uniq([...existingTracking, ...numbersOrdered]);
+
+  let fulfillmentCreated = false;
+  let fulfillmentWarning = null;
+
+  const fulfillments = normalizeFulfillments(order);
+  const firstFulfillmentId = unfulfilled ? null : fulfillments[0]?.id || null;
+
+  if (firstFulfillmentId) {
+    const errs = await updateTrackingOnExistingFulfillment(admin, firstFulfillmentId, mergedTracking);
+    if (errs.length) fulfillmentWarning = errs.map((e) => e.message).join(" | ");
+  } else {
+    const foEdges = order?.fulfillmentOrders?.edges || [];
+    const openFO = foEdges.find(({node}) =>
+      ["OPEN", "IN_PROGRESS"].includes(node?.status) &&
+      node.lineItems?.edges?.some(({node: item}) => item?.remainingQuantity > 0)
+    )?.node;
+
+    const lineItems =
+      openFO?.lineItems?.edges
+        ?.map((x) => x?.node)
+        ?.filter((li) => (li?.remainingQuantity || 0) > 0) || [];
+
+    if (!openFO || lineItems.length === 0) {
+      fulfillmentWarning =
+        "Label created, but there are no fulfillable items (fulfillment orders missing/closed or remainingQuantity = 0).";
+    } else {
+      const { errs, newId } = await createFulfillment(admin, openFO.id, lineItems, mergedTracking);
+      if (errs.length) fulfillmentWarning = errs.map((e) => e.message).join(" | ");
+      else if (newId) fulfillmentCreated = true;
+      else fulfillmentWarning = "Shopify returned no new fulfillment.";
+    }
+  }
+
+  return { fulfillmentCreated, fulfillmentWarning };
 }
 
 export async function createOrReuseAcsLabel({
@@ -516,36 +557,7 @@ if (!masterVoucherNumber) {
     console.dir(mfErrors, { depth: 10 });
   }
 
-  const existingTracking = getExistingTrackingNumbers(order);
-  const mergedTracking = uniq([...existingTracking, ...numbersOrdered]);
-
-  let fulfillmentCreated = false;
-  let fulfillmentWarning = null;
-
-  const fulfillments = normalizeFulfillments(order);
-  const firstFulfillmentId = fulfillments?.[0]?.id || null;
-
-  if (firstFulfillmentId) {
-    const errs = await updateTrackingOnExistingFulfillment(admin, firstFulfillmentId, mergedTracking);
-    if (errs.length) fulfillmentWarning = errs.map((e) => e.message).join(" | ");
-  } else {
-    const foEdges = order?.fulfillmentOrders?.edges || [];
-    const openFO = foEdges.find((e) => e?.node?.status !== "CLOSED")?.node;
-
-    const lineItems =
-      openFO?.lineItems?.edges
-        ?.map((x) => x?.node)
-        ?.filter((li) => (li?.remainingQuantity || 0) > 0) || [];
-
-    if (!openFO || lineItems.length === 0) {
-      fulfillmentWarning =
-        "Label created, but there are no fulfillable items (fulfillment orders missing/closed or remainingQuantity = 0).";
-    } else {
-      const { errs } = await createFulfillment(admin, openFO.id, lineItems, mergedTracking);
-      if (errs.length) fulfillmentWarning = errs.map((e) => e.message).join(" | ");
-      else fulfillmentCreated = true;
-    }
-  }
+  const { fulfillmentCreated, fulfillmentWarning } = await syncAcsOrderFulfillment(admin, order, numbersOrdered);
 
   const mfWarn = mfErrors.length
     ? `Metafields warnings: ${mfErrors.map((e) => e.message).join(" | ")}`
