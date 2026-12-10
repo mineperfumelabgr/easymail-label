@@ -1,0 +1,11 @@
+api_version = "2026-10"
+
+[[extensions]]
+type = "ui_extension"
+name = "Gift Exchange"
+handle = "pos-gift-exchange"
+description = "Print the MINE gift exchange receipt from a POS order"
+
+[[extensions.targeting]]
+target = "pos.order-details.action.menu-item.render"
+module = "./src/PrintGiftExchange.jsx"

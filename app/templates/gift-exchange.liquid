@@ -1,0 +1,155 @@
+{% assign country_code = order.shipping_address.country_code | default: order.billing_address.country_code | upcase %}
+{% assign order_reference = order.name | default: order.order_name | default: order.order_number %}
+{% case country_code %}
+  {% when 'BG' %}
+    {% assign language = 'bg' %}
+    {% assign exchange_heading = 'Условия за замяна в магазина' %}
+    {% assign exchange_terms = 'Покупки от магазина могат да бъдат заменени до 30 дни от датата на покупката, ако продуктите са неизползвани и оригиналната им опаковка е непокътната. Използвани продукти не подлежат на замяна.' %}
+    {% assign heading = 'Карта за замяна на подарък' %}
+    {% assign order_label = 'Номер на поръчката' %}
+    {% assign date_label = 'Дата' %}
+    {% assign message = 'Подарък за теб от MINE. Ако искаш да го замениш, запази тази карта и ни посочи номера на поръчката.' %}
+  {% when 'GR', 'CY', '' %}
+    {% assign language = 'el' %}
+    {% assign exchange_heading = 'Όροι αλλαγής στο κατάστημα' %}
+    {% assign exchange_terms = 'Για αγορές από το κατάστημα, μπορείτε να κάνετε αλλαγή εντός 30 ημερών από την ημερομηνία αγοράς, εφόσον το προϊόν είναι αχρησιμοποίητο και η αρχική του συσκευασία είναι άθικτη. Προϊόντα που έχουν χρησιμοποιηθεί δεν αλλάζονται.' %}
+    {% assign heading = 'Κάρτα αλλαγής δώρου' %}
+    {% assign order_label = 'Αριθμός παραγγελίας' %}
+    {% assign date_label = 'Ημερομηνία' %}
+    {% assign message = 'Ένα δώρο για σένα από τη MINE. Αν θέλεις να το αλλάξεις, κράτησε αυτή την κάρτα και δώσε μας τον αριθμό παραγγελίας.' %}
+  {% else %}
+    {% assign language = 'en' %}
+    {% assign exchange_heading = 'In-store exchange conditions' %}
+    {% assign exchange_terms = 'Items purchased in store may be exchanged within 30 days of purchase if they are unused and their original packaging is intact. Used items cannot be exchanged.' %}
+    {% assign heading = 'Gift exchange card' %}
+    {% assign order_label = 'Order number' %}
+    {% assign date_label = 'Date' %}
+    {% assign message = 'A gift for you from MINE. If you’d like to exchange it, keep this card and share the order number with us.' %}
+{% endcase %}
+
+<div class="mine-exchange" lang="{{ language }}">
+  <div class="mine-exchange-header">
+    <img class="mine-exchange-brand" src="https://cdn.shopify.com/s/files/1/0900/8234/5308/files/new-logo-mine-1.jpg?v=1749035599" alt="MINE Perfume Lab">
+    <h1>{{ heading }}</h1>
+  </div>
+
+  <div class="mine-exchange-order">
+    <div>{{ order_label }}</div>
+    <strong>{{ order_reference | escape }}</strong>
+    <div class="mine-exchange-date">
+      <div>{{ date_label }}</div>
+      <strong>{{ order.local_date | escape }}</strong>
+    </div>
+  </div>
+
+  <ul class="mine-exchange-items">
+    {% for line_item in order.line_items %}
+      <li><strong>{{ line_item.quantity }} ×</strong> {{ line_item.title | escape }}</li>
+    {% endfor %}
+  </ul>
+
+  <div class="mine-exchange-footer">
+    <p>{{ message }}</p>
+  </div>
+
+  <div class="mine-exchange-terms">
+    <div>{{ exchange_heading }}</div>
+    <p>{{ exchange_terms }}</p>
+  </div>
+
+  <div class="mine-exchange-contacts">
+    <p class="mine-exchange-store">
+      Mine Perfume Lab<br>
+      Geor. Stavrou 11, Agias Sofias<br>
+      546 23 Thessaloniki<br>
+      +30 2316 009 212
+    </p>
+    <p class="mine-exchange-contact">customers@mineperfumelab.gr</p>
+  </div>
+</div>
+
+<style>
+  .mine-exchange {
+    box-sizing: border-box;
+    width: 101mm;
+    max-width: calc(100% - 2mm);
+    margin: 0 0 0 2mm;
+    padding: 2mm 1mm;
+    color: #000;
+    font: 12pt/1.43 Arial, sans-serif;
+    overflow-wrap: anywhere;
+  }
+
+  .mine-exchange-header,
+  .mine-exchange-order,
+  .mine-exchange-footer {
+    text-align: center;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .mine-exchange-brand {
+    display: block;
+    width: 38mm;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+
+  .mine-exchange h1 {
+    margin: 2.5mm 0;
+    font: bold 13pt/1.25 Arial, sans-serif;
+  }
+
+  .mine-exchange-order {
+    padding: 2mm;
+    border: 1px solid #000;
+  }
+
+  .mine-exchange-order strong {
+    display: block;
+    font-size: 18pt;
+  }
+
+  .mine-exchange-date { margin-top: 2mm; }
+
+  .mine-exchange-items {
+    list-style: none;
+    padding: 0;
+    margin: 2mm 0;
+  }
+
+  .mine-exchange-items li {
+    padding: 1mm 0;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .mine-exchange-footer {
+    border-top: 1.5pt solid #000;
+    padding-top: 2mm;
+  }
+
+  .mine-exchange-footer p { margin: 0 0 1.5mm; }
+
+  .mine-exchange-contacts {
+    margin-top: 2mm;
+    padding: 2mm;
+    border: 1px solid #000;
+    text-align: center;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .mine-exchange-contacts p { margin: 0 0 0.8mm; font-weight: bold; }
+
+  .mine-exchange-terms {
+    margin-top: 2mm;
+    padding-top: 2mm;
+    border-top: 1.5pt solid #000;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .mine-exchange-terms p { margin: 1mm 0 0; }
+</style>

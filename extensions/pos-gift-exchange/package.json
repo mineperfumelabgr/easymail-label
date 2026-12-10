@@ -1,0 +1,7 @@
+{
+  "name": "pos-gift-exchange",
+  "private": true,
+  "dependencies": {
+    "preact": "^10.28.0"
+  }
+}
