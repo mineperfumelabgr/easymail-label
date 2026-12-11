@@ -123,6 +123,10 @@ export async function loader({ request }) {
     const { data } = response;
     orders = data.orders.nodes.map(order=>({...order,...orderIdentity(order)}))
       .filter(order=>matchesFulfillmentScope(order,scope) && matchesOrderSearch(order,query));
+    const reservations=await db.packingStationPending.findMany({where:{shop,orderId:{in:orders.map(o=>o.id)}},select:{orderId:true,employeeId:true}});
+    const reservedBy=new Map(reservations.map(r=>[r.orderId,employees.find(e=>e.id===r.employeeId)?.name||"Employee"]));
+    orders=orders.map(o=>({...o,packingAssignedTo:reservedBy.get(o.id)||null}));
+    if(scope==="unfulfilled")orders=orders.filter(o=>!o.packingAssignedTo);
     const orderIds=orders.map(o=>o.id);
     const existing=await db.courierShipment.findMany({where:{shop,OR:[{orderId:{in:orderIds}},{sourceOrderId:{in:orderIds}}],voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"},select:{id:true,orderId:true,sourceOrderId:true,carrier:true,weight:true,pieces:true,preparedBy:true,codAmount:true,voucher:true,returnSerial:true,status:true}});
     for(const order of orders){
@@ -650,7 +654,7 @@ export default function Workspace() {
                           </td>
                           <td>
                             <OrderIdentity row={r} shop={shop}/>
-                            {view==="orders" && isStorePickup(r) && <StorePickupNotice/>}
+                            {view==="orders" && isStorePickup(r) && <StorePickupNotice/>}{view==="orders"&&r.packingAssignedTo&&<div className="existing-voucher">Assigned to {r.packingAssignedTo} · Packing Station</div>}
                             <input type="hidden" name={"name-"+r.id} value={r.name||r.orderName}/>
                             {view==="orders" && <div className="order-tags"><span className="fulfillment-chip" data-status={r.cancelledAt?"CANCELLED":r.displayFulfillmentStatus}>{fulfillmentLabel(r)}</span>{r.tags.map(tag=><span key={tag} className="order-tag" data-tone={/error|return/i.test(tag)?"red":/cod/i.test(tag)?"gold":/pre.?order/i.test(tag)?"blue":"purple"}>{tag}</span>)}</div>}
                             {view!=="orders" && <small>{r.addressPreview || "—"}</small>}
