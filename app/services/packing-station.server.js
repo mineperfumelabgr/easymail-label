@@ -1,0 +1,151 @@
+import db from "../db.server";
+import {adminGraphql,parseCodAmountOverride} from "./acs-create-label.server";
+import {issue} from "./courier-workspace.server";
+import {batchPickupDate} from "./batch-pickup-date";
+import {genikiLive,genikiSandbox,isCourierTestShop} from "./geniki.server";
+import {extractPdfBytesFromAcsResponse,printAcsVoucher} from "./acs.server";
+import {isPosOrder,isStorePickup} from "./order-display";
+import {remainingLines,verifyScans,giftSampleCount,scanLabel,scanCode} from "./packing-station";
+import {PDFDocument} from "pdf-lib";
+
+export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+
+export async function packingOrder(admin,id){
+  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}`,{id});
+  const order=data.order;
+  if(!order||order.cancelledAt||isPosOrder(order)||isStorePickup(order))throw new Error("Cancelled, pickup or unavailable order.");
+  return order;
+}
+
+export async function packingLines(admin,order){
+  const ids=[...new Set(order.fulfillmentOrders.nodes.flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
+  const byId=new Map();
+  for(let i=0;i<ids.length;i+=25){
+    const response=await adminGraphql(admin,`query($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{id product{productType} barcodes(first:20){nodes{value}}}}}`,{ids:ids.slice(i,i+25)});
+    for(const variant of response.data.nodes.filter(Boolean))byId.set(variant.id,variant);
+  }
+  for(const group of order.fulfillmentOrders.nodes)for(const item of group.lineItems.nodes)if(item.lineItem.variant)item.lineItem.variant=byId.get(item.lineItem.variant.id)||item.lineItem.variant;
+  return remainingLines(order);
+}
+
+const environmentFor=(shop,order)=>order.test||isCourierTestShop(shop)?"test":"live";
+async function shipmentFor(shop,order){
+  return db.courierShipment.findFirst({where:{shop,environment:environmentFor(shop,order),OR:[{orderId:order.id},{sourceOrderId:order.id}],status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"}});
+}
+
+function numbersFor(row){
+  if(!row?.voucher)throw new Error("No issued voucher found. Review the shipment in Prepare Orders.");
+  const numbers=[...new Set((Array.isArray(row.labels)&&row.labels.length?row.labels:[row.voucher]).map(scanCode).filter(Boolean))];
+  if(numbers.length<Number(row.pieces||1))throw new Error("Not all parcel numbers are available.");
+  return numbers;
+}
+async function confirmedShipment(admin,shop,pending){
+  const order=await packingOrder(admin,pending.orderId);
+  const row=await shipmentFor(shop,order);
+  if(!row?.voucher||row.carrier!==pending.carrier)throw new Error("The issued voucher could not be confirmed. Review Prepare Orders.");
+  const labels=numbersFor(row);
+  const tracking=new Set(order.fulfillments.flatMap(f=>f.trackingInfo.map(t=>scanCode(t.number))));
+  if(order.displayFulfillmentStatus!=="FULFILLED"||!labels.every(n=>tracking.has(n)))throw new Error("Voucher exists but Shopify fulfillment or tracking is incomplete. Review the existing shipment before continuing.");
+  return {row,labels};
+}
+async function labelPdf(row){
+  const pdf=await PDFDocument.create();
+  const api=row.environment==="test"?genikiSandbox:genikiLive;
+  const key=row.carrier==="Geniki"?await api.authenticate():null;
+  for(const number of row.carrier==="ACS"?[row.voucher]:numbersFor(row)){
+    const bytes=row.carrier==="Geniki"?await api.pdf(key,number):extractPdfBytesFromAcsResponse(await printAcsVoucher(number,{printType:1,startPosition:1}));
+    const source=await PDFDocument.load(bytes);
+    for(const page of await pdf.copyPages(source,source.getPageIndices()))pdf.addPage(page);
+  }
+  if(!pdf.getPageCount())throw new Error("No printable label was returned.");
+  return Buffer.from(await pdf.save()).toString("base64");
+}
+
+async function orderTag(admin,id,tag,add){
+  const field=add?"tagsAdd":"tagsRemove";
+  const {data}=await adminGraphql(admin,`mutation($id:ID!,$tags:[String!]!){${field}(id:$id,tags:$tags){userErrors{message}}}`,{id,tags:[tag]});
+  if(data[field].userErrors.length)throw new Error(data[field].userErrors.map(e=>e.message).join(", "));
+}
+
+async function readyToPrint(admin,shop,pending){
+  const {row,labels}=await confirmedShipment(admin,shop,pending);
+  const saved=await db.packingStationPending.updateMany({where:{id:pending.id,shop,state:{in:["issuing","review"]}},data:{state:"label",labels,verified:[],message:null}});
+  if(!saved.count)throw new Error("Packing session changed. Reload.");
+  try{return {pdf:await labelPdf(row),documentName:"Shipping label"};}
+  catch(e){return {error:"Voucher issued. Printing failed: "+e.message+". Reprint the existing label."};}
+}
+
+export async function packingAction(admin,shop,f){
+  const intent=String(f.get("intent")||"");
+  if(intent==="complete"){
+    const id=String(f.get("orderId")||"");
+    const carrier=String(f.get("carrier")||"");
+    const pieces=Number(f.get("pieces")),weight=Number(f.get("weight"));
+    const mode=String(f.get("cod")||"");
+    if(!/^gid:\/\/shopify\/Order\/\d+$/.test(id)||!["ACS","Geniki"].includes(carrier)||!Number.isInteger(pieces)||pieces<1||pieces>5||!Number.isFinite(weight)||weight<=0||!["auto","yes","no"].includes(mode))throw new Error("Review shipment settings.");
+    if(mode==="yes"&&!String(f.get("amount")||"").trim())throw new Error("Enter COD amount.");
+    const pickupDate=batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
+    const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
+    const employee=await db.employee.findFirst({where:{shop,id:String(f.get("employee")||"")},select:{id:true,name:true}});
+    if(!employee)throw new Error("Choose an employee.");
+    if(await db.packingStationPending.findUnique({where:{shop}}))throw new Error("Finish the active packing order first.");
+    const order=await packingOrder(admin,id);
+    if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Prepare Orders.");
+    if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Prepare Orders.");
+    const lines=await packingLines(admin,order);
+    const scans=f.getAll("scan").map(String);
+    if(scans.length>1000)throw new Error("Too many scans.");
+    verifyScans(lines,scans);
+    if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
+    if(Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
+    const pending=await db.packingStationPending.create({data:{shop,orderId:id,orderName:order.name,employeeId:employee.id,carrier}});
+    try{
+      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount});
+      const warnings=[];
+      try{await orderTag(admin,id,carrier.toUpperCase()+"_LABEL_ERROR",false);}catch(e){warnings.push(e.message);}
+      if(row.preparedBy)try{await orderTag(admin,id,row.preparedBy,true);}catch(e){warnings.push(e.message);}
+      return {...await readyToPrint(admin,shop,pending),warnings};
+    }catch(e){
+      await db.packingStationPending.updateMany({where:{shop,id:pending.id,state:"issuing"},data:{state:"review",message:String(e.message).slice(0,1000)}});
+      try{await orderTag(admin,id,carrier.toUpperCase()+"_LABEL_ERROR",true);}catch{/* original error remains visible */}
+      return {error:e.message};
+    }
+  }
+  const pending=await db.packingStationPending.findUnique({where:{shop}});
+  if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
+  if(intent==="recover"){
+    if(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()<120000)throw new Error("Voucher request is still in progress. Do not retry it.");
+    if(!["issuing","review"].includes(pending.state))throw new Error("Use Reprint shipping label.");
+    return readyToPrint(admin,shop,pending);
+  }
+  if(intent==="release"){
+    if(pending.state!=="review"&&!(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()>120000))throw new Error("The active label must be verified.");
+    const order=await packingOrder(admin,pending.orderId);
+    if(order.acs?.value||await shipmentFor(shop,order)||order.displayFulfillmentStatus==="FULFILLED")throw new Error("A shipment or unresolved courier request exists. Review it before releasing this order.");
+    const released=await db.packingStationPending.deleteMany({where:{shop,id:pending.id,updatedAt:pending.updatedAt}});
+    if(!released.count)throw new Error("Packing session changed. Reload.");
+    return {released:true};
+  }
+  if(pending.state!=="label")throw new Error("Resolve the current shipment first.");
+  if(intent==="reprint"){
+    const {row,labels}=await confirmedShipment(admin,shop,pending);
+    if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before printing.");
+    return {pdf:await labelPdf(row),documentName:"Shipping label"};
+  }
+  if(intent==="label"){
+    const {labels}=await confirmedShipment(admin,shop,pending);
+    if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before scanning.");
+    const result=scanLabel(labels,pending.verified,String(f.get("barcode")||""));
+    if(result.error)return {error:result.error};
+    const where={shop,id:pending.id,state:"label",updatedAt:pending.updatedAt};
+    if(result.complete){
+      const deleted=await db.packingStationPending.deleteMany({where});
+      if(!deleted.count)throw new Error("Packing session changed. Reload.");
+      return {completed:true,orderId:pending.orderId};
+    }
+    const updated=await db.packingStationPending.updateMany({where,data:{verified:result.verified}});
+    if(!updated.count)throw new Error("Packing session changed. Reload.");
+    return {verified:true};
+  }
+  throw new Error("Unknown packing action.");
+}
