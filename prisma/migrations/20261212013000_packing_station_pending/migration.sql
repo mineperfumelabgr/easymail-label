@@ -5,7 +5,8 @@ CREATE TABLE "PackingStationPending" (
   "orderName" TEXT NOT NULL,
   "employeeId" TEXT NOT NULL,
   "carrier" TEXT NOT NULL,
-  "state" TEXT NOT NULL DEFAULT 'issuing',
+  "position" INTEGER NOT NULL,
+  "state" TEXT NOT NULL DEFAULT 'queued',
   "labels" JSONB NOT NULL DEFAULT '[]',
   "verified" JSONB NOT NULL DEFAULT '[]',
   "message" TEXT,
@@ -13,4 +14,5 @@ CREATE TABLE "PackingStationPending" (
   "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "PackingStationPending_pkey" PRIMARY KEY ("id")
 );
-CREATE UNIQUE INDEX "PackingStationPending_shop_key" ON "PackingStationPending"("shop");
+CREATE UNIQUE INDEX "PackingStationPending_shop_orderId_key" ON "PackingStationPending"("shop", "orderId");
+CREATE INDEX "PackingStationPending_shop_employeeId_position_idx" ON "PackingStationPending"("shop", "employeeId", "position");
