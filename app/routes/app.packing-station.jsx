@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from "react";
-import { Form, Link, useLoaderData, useNavigate } from "react-router";
+import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { adminGraphql } from "../services/acs-create-label.server";
+import { packingOrder, packingLines, packingAction, packingToday } from "../services/packing-station.server";
+import { PrintDocuments } from "../components/PrintDocuments";
 import { rulesFor } from "../services/courier-workspace.server";
 import { withOrderContacts } from "../services/shopify-order-details.server";
 import { isPosOrder, isStorePickup, matchesFulfillmentScope } from "../services/order-display";
@@ -14,36 +15,36 @@ export async function loader({request}) {
   const {admin,session:{shop}}=await authenticate.admin(request);
   const p=new URL(request.url).searchParams;
   const country=p.get("country")||"", carrier=p.get("carrier")||"";
-  const [rules,employees,queue]=await Promise.all([
+  const [rules,employees,queue,pending]=await Promise.all([
     rulesFor(shop),
     db.employee.findMany({where:{shop},select:{id:true,name:true},orderBy:{name:"asc"}}),
-    withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}}`,{after:p.get("after")})
+    withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}}`,{after:p.get("after")}),
+    db.packingStationPending.findUnique({where:{shop}})
   ]);
   const orders=queue.data.orders.nodes.filter(o=>!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&o.shippingAddress)
     .map(o=>({id:o.id,name:o.name,country:o.shippingAddress.countryCodeV2,recipient:o.shippingAddress.name,carrier:rules[o.shippingAddress.countryCodeV2]||"",cod:orderCod(o),test:o.test,note:o.note||"",tags:o.tags||[]}))
     .filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
-  const selected=p.get("order")==="none"?null:orders.find(o=>o.id===p.get("order"))||orders[0]||null;
-  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const selected=pending||p.get("order")==="none"?null:orders.find(o=>o.id===p.get("order"))||orders[0]||null;
+  const today=packingToday();
   let lines=[], warning="";
   if(selected)try {
-    const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id sourceName cancelledAt note tags shippingLine{deliveryCategory} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}`,{id:selected.id});
-    if(!data.order||data.order.cancelledAt||isStorePickup(data.order))throw new Error("Cancelled, store pickup or unavailable order.");
-    selected.note=data.order.note||""; selected.tags=data.order.tags||[];
-    const ids=[...new Set(data.order.fulfillmentOrders.nodes.flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
-    const byId=new Map();
-    for(let i=0;i<ids.length;i+=25){
-      const response=await adminGraphql(admin,`query($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{id product{productType} barcodes(first:20){nodes{value}}}}}`,{ids:ids.slice(i,i+25)});
-      for(const variant of response.data.nodes.filter(Boolean))byId.set(variant.id,variant);
-    }
-    for(const group of data.order.fulfillmentOrders.nodes)for(const item of group.lineItems.nodes)if(item.lineItem.variant)item.lineItem.variant=byId.get(item.lineItem.variant.id)||item.lineItem.variant;
-    lines=remainingLines(data.order);
+    const order=await packingOrder(admin,selected.id);
+    selected.note=order.note||""; selected.tags=order.tags||[];
+    lines=await packingLines(admin,order);
   }catch(e){warning=e.message;}
-  return {orders,selected,lines,warning,employees,country,carrier,today,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
+  return {orders,selected,lines,warning,employees,country,carrier,today,pending,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }
 
-function Scanner({order,lines,employees,warning,index,total,today,onSkip}){
-  const [employee,setEmployee]=useState("");
+export async function action({request}){
+  const {admin,session:{shop}}=await authenticate.admin(request);
+  try{return await packingAction(admin,shop,await request.formData());}
+  catch(e){return {error:String(e.message||"Packing request failed.")};}
+}
+
+function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,setEmployee}){
   const [counts,setCounts]=useState({});
+  const [scans,setScans]=useState([]);
+  const busy=fetcher.state!=="idle";
   const [raw,setRaw]=useState("");
   const [notice,setNotice]=useState(null);
   const [shipping,setShipping]=useState({carrier:order.carrier,pickupDate:today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"});
@@ -77,11 +78,18 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip}){
   }
   function scan(e){
     e.preventDefault();
-    if(!employee||warning||!raw.trim())return;
+    if(busy||!employee||warning||!raw.trim())return;
     const r=scanProduct(lines,counts,raw);
     if(r.error){setNotice({error:true,text:r.error});tone(false);}
-    else {setCounts(r.counts);setNotice({error:false,text:"Product verified"});tone(true);}
+    else {setCounts(r.counts);setScans(old=>[...old,raw.trim()]);setNotice({error:false,text:"Product verified"});tone(true);}
     setRaw("");input.current?.focus();
+  }
+  function submitPacking(){
+    if(!complete||!employee||warning||busy)return;
+    const data=new FormData();
+    for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples)}))data.set(key,value);
+    for(const code of scans)data.append("scan",code);
+    fetcher.submit(data,{method:"post"});
   }
   return <section className="ps-panel" aria-label="Current order">
     <div className="ps-order-head"><div><p className="ps-eyebrow">ORDER {index+1} OF {total} · CURRENT PAGE</p><h2>{order.name}</h2><p>{order.recipient||"Recipient"} · {order.country} · {order.carrier||"No courier assigned"}{order.test?" · TEST":""}</p></div><strong className="ps-chip">{order.cod.enabled?"COD":"Review payment"}</strong></div>
@@ -116,33 +124,74 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip}){
       </div>
       <div className="ps-option-footer"><small>Overrides apply only to this order.</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>Restore defaults</button></div>
     </details>
-    <div className="ps-actions"><button type="button" disabled title="Shipping integration is not enabled in this development version">Complete &amp; Print Shipping Label</button><button type="button" className="ps-secondary" onClick={()=>{setCounts({});setConfirmedSamples(0);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}>Reset scans</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order →</button></div>
-    {skipOpen&&<section className="ps-skip" aria-label="Skip order"><strong>Skip {order.name}?</strong><p>This order stays in the unfulfilled queue. No voucher will be created.</p>{(verified>0||confirmedSamples>0)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}<div className="ps-actions"><button type="button" onClick={onSkip}>Confirm skip &amp; continue</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(false)}>Cancel</button></div></section>}
-    <small>Development preview · No labels are generated and no Shopify orders are fulfilled.</small>
+    <div className="ps-actions"><button type="button" disabled={busy||!employee||!!warning||!complete} onClick={submitPacking}>{busy?"Preparing shipment…":"Complete & Print Shipping Label"}</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setCounts({});setScans([]);setConfirmedSamples(0);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}>Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order →</button></div>
+    {skipOpen&&<section className="ps-skip" aria-label="Skip order"><strong>Skip {order.name}?</strong><p>This order stays in the unfulfilled queue. No voucher will be created.</p>{(verified>0||confirmedSamples>0)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}<div className="ps-actions"><button type="button" disabled={busy} onClick={onSkip}>Confirm skip &amp; continue</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(false)}>Cancel</button></div></section>}
+    {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
+  </section>;
+}
+
+function PendingLabel({pending,fetcher}){
+  const [barcode,setBarcode]=useState("");
+  const input=useRef(null);
+  const busy=fetcher.state!=="idle";
+  const labels=Array.isArray(pending.labels)?pending.labels:[];
+  const verified=Array.isArray(pending.verified)?pending.verified:[];
+  const result=fetcher.data;
+  useEffect(()=>{if(!busy&&pending.state==="label")input.current?.focus();},[busy,pending.state,verified.length]);
+  function send(intent){
+    if(busy)return;
+    fetcher.submit({intent,sessionId:pending.id,barcode},{method:"post"});
+    setBarcode("");
+  }
+  return <section className="ps-panel" aria-label="Verify shipping label">
+    <div className="ps-order-head"><div><p className="ps-eyebrow">CURRENT PACKAGE</p><h2>{pending.orderName}</h2><p>{pending.carrier} · {pending.state==="label"?"Fulfilled — label verification required":"Shipment review"}</p></div></div>
+    {result?.error&&<p className="ps-feedback ps-error" role="alert">{result.error}</p>}
+    {result?.warnings?.length>0&&<p role="status">{result.warnings.join(" · ")}</p>}
+    {pending.state==="label"?<>
+      <p className="ps-feedback ps-success">Voucher issued and Shopify fulfillment confirmed.</p>
+      {result?.pdf&&<PrintDocuments result={result}/>}
+      <div className="ps-progress-heading"><strong>Shipping labels verified</strong><strong>{verified.length}/{labels.length}</strong></div>
+      <p>Apply the correct label to the package and scan its barcode. Verify every parcel before continuing.</p>
+      <ul className="ps-label-list">{labels.map(n=><li key={n}>{verified.includes(n)?"✓ ":"○ "}{n}</li>)}</ul>
+      <form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(barcode.trim())send("label");}}>
+        <label className="ps-field">Shipping label barcode<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} disabled={busy} autoComplete="off" placeholder="Scan applied label"/></label><button disabled={busy||!barcode.trim()}>Verify label</button>
+      </form>
+      <button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("reprint")}>Reprint existing shipping label</button>
+      <small>No new voucher or fulfillment will be created. The next order opens after all label scans are correct.</small>
+    </>:<>
+      <p className="ps-feedback" role="status">{pending.state==="issuing"?"Shipment request in progress or awaiting recovery.":pending.message||"Review the existing courier request."}</p>
+      <button type="button" disabled={busy} onClick={()=>send("recover")}>Check existing shipment &amp; print</button>
+      <button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("release")}>Return to queue if no voucher/request exists</button>
+      <Link to="/app">Review in Prepare Orders</Link>
+      <small>Do not generate another voucher for this package while its status is uncertain.</small>
+    </>}
   </section>;
 }
 
 export default function PackingStation(){
-  const {orders,selected,lines,warning,employees,country,carrier,next,after,today}=useLoaderData();
+  const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending}=useLoaderData();
+  const fetcher=useFetcher();
+  const [employee,setEmployee]=useState("");
+  const locked=Boolean(pending)||fetcher.state!=="idle";
   const navigate=useNavigate();
   const href=order=>"/app/packing-station?"+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,after,order}).filter(([,v])=>v)));
   function skipOrder(){
-    if(!selected)return;
+    if(!selected||locked)return;
     const index=orders.findIndex(o=>o.id===selected.id);
     const nextOrder=orders[index+1];
     navigate(href(nextOrder?.id||"none"));
   }
   return <main className="packing-station">
     <header className="ps-header"><div><p className="ps-eyebrow">MINE · COURIER APP</p><h1>Packing Station</h1><p>Scan. Pack. Verify.</p></div><Link to="/app">Prepare Orders</Link></header>
-    <p className="ps-preview">Development preview · Read-only Shopify order data · Shipping disabled</p>
-    <Form method="get" className="ps-filters">
+    {fetcher.data?.completed&&!pending&&<p className="ps-feedback ps-success" role="status">Shipping label verified. Package completed.</p>}
+    {!locked&&<Form method="get" className="ps-filters">
       <label className="ps-field">Country<select name="country" defaultValue={country}><option value="">All countries</option><option value="GR">Greece</option><option value="CY">Cyprus</option><option value="BG">Bulgaria</option></select></label>
       <label className="ps-field">Courier<select name="carrier" defaultValue={carrier}><option value="">All couriers</option><option>ACS</option><option>Geniki</option></select></label>
       <button>Apply</button>
-    </Form>
+    </Form>}
     <div className="ps-layout">
-      <aside className="ps-panel ps-queue"><h2>Order queue</h2><p>{orders.length} unfulfilled orders on this page</p>{orders.map(o=><Link className="ps-queue-link" aria-current={o.id===selected?.id?"page":undefined} key={o.id} to={href(o.id)}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></Link>)}{next&&<Link to={"/app/packing-station?"+new URLSearchParams({country,carrier,after:next})}>Next page →</Link>}</aside>
-      {selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={orders.findIndex(o=>o.id===selected.id)} total={orders.length} today={today} onSkip={skipOrder}/>:<section className="ps-panel"><h2>{orders.length?"Select an unfulfilled order":"No pending orders on this page"}</h2><p>Choose an order or open the next page.</p></section>}
+      <aside className="ps-panel ps-queue"><h2>Order queue</h2><p>{orders.length} unfulfilled orders on this page</p>{orders.map(o=>locked?<div className="ps-queue-link" key={o.id}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></div>:<Link className="ps-queue-link" aria-current={o.id===selected?.id?"page":undefined} key={o.id} to={href(o.id)}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></Link>)}{next&&!locked&&<Link to={"/app/packing-station?"+new URLSearchParams({country,carrier,after:next})}>Next page →</Link>}</aside>
+      {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={orders.findIndex(o=>o.id===selected.id)} total={orders.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee} setEmployee={setEmployee}/>:<section className="ps-panel"><h2>{orders.length?"Select an unfulfilled order":"No pending orders on this page"}</h2><p>Choose an order or open the next page.</p></section>}
     </div>
   </main>;
 }
