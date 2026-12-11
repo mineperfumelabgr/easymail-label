@@ -81,3 +81,5 @@
 .packing-station .print-documents .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .packing-station .print-documents .controls span{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .packing-station .print-documents iframe{max-height:300px}
+
+.packing-station .ps-select-order{cursor:pointer}.packing-station input[type=checkbox]{width:20px;height:20px;min-height:20px;flex-shrink:0;accent-color:#171717;padding:0}.packing-station .ps-select-all{display:flex;align-items:center;gap:10px;font-weight:600}.packing-station .ps-select-order:has(input:checked){border-color:#171717;background:#f5f5f3}.packing-station .ps-options .ps-items{margin-top:12px}
