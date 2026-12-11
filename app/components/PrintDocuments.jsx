@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 
-export function PrintDocuments({result}){
+export function PrintDocuments({result,onPrintEnd}){
   const frame=useRef(null);
   const panel=useRef(null);
   const printCleanup=useRef(()=>{});
@@ -52,6 +52,7 @@ export function PrintDocuments({result}){
       cleanup();
       // Wait until the first native dialog has closed before opening the next.
       if(next)advanceTimer=setTimeout(()=>setActive(next),150);
+      else onPrintEnd?.();
     }
     function blur(){lostFocus=true}
     function focus(){if(lostFocus)finish()}
@@ -71,6 +72,7 @@ export function PrintDocuments({result}){
       win.print();
     }catch{
       cleanup();
+      onPrintEnd?.();
     }
   }
 
