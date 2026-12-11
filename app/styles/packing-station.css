@@ -71,3 +71,13 @@
 .packing-station .ps-gift:not(.ps-verified){background:#fafaf9;border-style:dashed}
 .packing-station .ps-gift .ps-placeholder{font-size:30px}
 .packing-station .ps-gift button{justify-self:start;min-height:36px;font-size:12px;padding:8px 12px}
+
+.packing-station .ps-error-recovery{display:grid;gap:10px;margin-top:8px;font-size:13px;font-weight:400}
+.packing-station .ps-error-recovery button{justify-self:start}
+.packing-station .ps-label-list{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.packing-station .ps-label-list li{border:1px solid var(--ps-line);border-radius:8px;padding:12px;font-variant-numeric:tabular-nums;font-weight:600}
+.packing-station .print-documents{display:grid;gap:10px;border:1px solid var(--ps-line);border-radius:10px;padding:12px}
+.packing-station .print-documents h3{margin:0;font-size:14px}
+.packing-station .print-documents .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.packing-station .print-documents .controls span{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.packing-station .print-documents iframe{max-height:300px}
