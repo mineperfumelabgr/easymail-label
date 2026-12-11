@@ -13,7 +13,7 @@ export function OrderSelection({row, view, sandbox}) {
   const pickup = view === "orders" && isStorePickup(row);
   const disabled = (view === "orders" && (
     (!row.shippingAddress && !pickup && row.displayFulfillmentStatus !== "FULFILLED") ||
-    row.cancelledAt || row.displayFulfillmentStatus === "ON_HOLD"
+    row.packingAssignedTo || row.cancelledAt || row.displayFulfillmentStatus === "ON_HOLD"
   )) || (view === "tracking" && (row.status === "Cancelled" || (sandbox && row.carrier === "ACS")));
   return <input type="checkbox" name="selected" value={row.id}
     data-fulfilled={row.displayFulfillmentStatus === "FULFILLED"}
