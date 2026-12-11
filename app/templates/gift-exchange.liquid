@@ -42,12 +42,6 @@
     </div>
   </div>
 
-  <ul class="mine-exchange-items">
-    {% for line_item in order.line_items %}
-      <li><strong>{{ line_item.quantity }} ×</strong> {{ line_item.title | escape }}</li>
-    {% endfor %}
-  </ul>
-
   <div class="mine-exchange-footer">
     <p>{{ message }}</p>
   </div>
@@ -113,19 +107,8 @@
 
   .mine-exchange-date { margin-top: 2mm; }
 
-  .mine-exchange-items {
-    list-style: none;
-    padding: 0;
-    margin: 2mm 0;
-  }
-
-  .mine-exchange-items li {
-    padding: 1mm 0;
-    page-break-inside: avoid;
-    break-inside: avoid;
-  }
-
   .mine-exchange-footer {
+    margin-top: 2mm;
     border-top: 1.5pt solid #000;
     padding-top: 2mm;
   }
