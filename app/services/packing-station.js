@@ -19,7 +19,7 @@ export function remainingLines(order) {
     const id = variant?.id || line.id;
     const existing = byVariant.get(id);
     if (existing) { existing.quantity += item.remainingQuantity; continue; }
-    byVariant.set(id, {id, title:line.title, variantTitle:line.variantTitle, image:line.image?.url || null,
+    byVariant.set(id, {id, title:line.title, variantTitle:line.variantTitle, productType:variant?.product?.productType || "", image:line.image?.url || null,
       codes:[...new Set((variant?.barcodes?.nodes || []).map(x => scanCode(x.value)).filter(Boolean))], quantity:item.remainingQuantity});
   }
   return [...byVariant.values()];
@@ -56,4 +56,10 @@ export function scanLabel(expected, verified, raw) {
   if (verified.includes(code)) return {error:"This label was already verified."};
   const next=[...verified,code];
   return {verified:next,complete:expected.length>0 && expected.every(x=>next.includes(x))};
+}
+
+// One complimentary pair per packing order containing an outstanding 50/100 ml perfume.
+// Body products, sample sets and other product types never trigger this reminder.
+export function giftSampleCount(lines) {
+  return lines.some(line => line.quantity > 0 && ["EAU DE PARFUM","EXTRAIT DE PARFUM"].includes(String(line.productType || "").trim().toUpperCase()) && /^(50|100)\s*ml$/i.test(String(line.variantTitle || "").trim())) ? 2 : 0;
 }
