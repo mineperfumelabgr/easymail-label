@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { packingOrder, packingLines, packingAction, packingToday } from "../services/packing-station.server";
+import { packingOrder, packingLines, packingAction, packingToday, packingQueue, packingOrderSummary } from "../services/packing-station.server";
 import { PrintDocuments } from "../components/PrintDocuments";
 import { rulesFor } from "../services/courier-workspace.server";
 import { withOrderContacts } from "../services/shopify-order-details.server";
@@ -15,24 +15,33 @@ export async function loader({request}) {
   const {admin,session:{shop}}=await authenticate.admin(request);
   const p=new URL(request.url).searchParams;
   const country=p.get("country")||"", carrier=p.get("carrier")||"";
-  const [rules,employees,queue,pending]=await Promise.all([
+  const employeeId=p.get("employee")||"";
+  const [rules,employees,queue,reservations]=await Promise.all([
     rulesFor(shop),
     db.employee.findMany({where:{shop},select:{id:true,name:true},orderBy:{name:"asc"}}),
     withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}}`,{after:p.get("after")}),
-    db.packingStationPending.findUnique({where:{shop}})
+    packingQueue(admin,shop,employeeId)
   ]);
-  const orders=queue.data.orders.nodes.filter(o=>!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&o.shippingAddress)
+  const reserved=new Set(reservations.assigned.map(r=>r.orderId));
+  const orders=queue.data.orders.nodes.filter(o=>!reserved.has(o.id)).filter(o=>!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&o.shippingAddress)
     .map(o=>({id:o.id,name:o.name,country:o.shippingAddress.countryCodeV2,recipient:o.shippingAddress.name,carrier:rules[o.shippingAddress.countryCodeV2]||"",cod:orderCod(o),test:o.test,note:o.note||"",tags:o.tags||[]}))
     .filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
-  const selected=(pending||p.get("order")==="none")?null:orders.find(o=>o.id===p.get("order"))||orders[0]||null;
+  const current=reservations.own[0]||null;
+  const pending=current&&current.state!=="queued"?current:null;
   const today=packingToday();
-  let lines=[], warning="";
-  if(selected)try {
-    const order=await packingOrder(admin,selected.id);
-    selected.note=order.note||""; selected.tags=order.tags||[];
-    lines=await packingLines(admin,order);
-  }catch(e){warning=e.message;}
-  return {orders,selected,lines,warning,employees,country,carrier,today,pending,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
+  let selected=null,lines=[],warning="";
+  if(current&&!pending){
+    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,country:"",recipient:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    try{
+      const summary=await packingOrderSummary(admin,current.orderId);
+      if(!summary||!summary.shippingAddress)throw new Error("Order or shipping address no longer available.");
+      Object.assign(selected,{country:summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress.name,cod:orderCod(summary),test:summary.test,note:summary.note||"",tags:summary.tags||[]});
+      const order=await packingOrder(admin,current.orderId);
+      selected.note=order.note||"";selected.tags=order.tags||[];
+      lines=await packingLines(admin,order);
+    }catch(e){warning=e.message;}
+  }
+  return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:reservations.assigned.map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }
 
 export async function action({request}){
@@ -41,7 +50,7 @@ export async function action({request}){
   catch(e){return {error:String(e.message||"Packing request failed.")};}
 }
 
-function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,setEmployee,onBeforeSubmit}){
+function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee}){
   const [counts,setCounts]=useState({});
   const [scans,setScans]=useState([]);
   const busy=fetcher.state!=="idle";
@@ -91,12 +100,11 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     const data=new FormData();
     for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples)}))data.set(key,value);
     for(const code of scans)data.append("scan",code);
-    onBeforeSubmit();
     fetcher.submit(data,{method:"post"});
   }
   return <section className="ps-panel" aria-label="Current order">
     <div className="ps-order-head"><div><p className="ps-eyebrow">ORDER {index+1} OF {total} · CURRENT PAGE</p><h2>{order.name}</h2><p>{order.recipient||"Recipient"} · {order.country} · {order.carrier||"No courier assigned"}{order.test?" · TEST":""}</p></div><strong className="ps-chip">{order.cod.enabled?"COD":"Review payment"}</strong></div>
-    <label className="ps-field">Prepared by<select value={employee} onChange={e=>{setEmployee(e.target.value);if(e.target.value)setTimeout(()=>input.current?.focus(),0);}}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+    <p className="ps-eyebrow">ASSIGNED TO {employees.find(e=>e.id===employee)?.name||"Employee"}</p>
     {order.tags?.length>0&&<div className="ps-tags" aria-label="Order tags"><strong>Order tags</strong><div>{order.tags.map(tag=><span className="ps-tag" key={tag}>{tag}</span>)}</div></div>}
     {note&&<section className={"ps-note "+(noteConfirmed?"ps-note-confirmed":"")} aria-label="Order notes"><strong>Order notes · Action required</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy} onClick={()=>{setAcknowledgedNote(noteConfirmed?null:note);input.current?.focus();}}>{noteConfirmed?"✓ Notes read & followed":"Confirm notes read & followed"}</button></section>}
     {warning&&<p role="alert" className="ps-feedback ps-error">{warning}</p>}
@@ -133,7 +141,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   </section>;
 }
 
-function PendingLabel({pending,fetcher}){
+function PendingLabel({pending,fetcher,employee}){
   const [barcode,setBarcode]=useState("");
   const input=useRef(null);
   const busy=fetcher.state!=="idle";
@@ -143,7 +151,7 @@ function PendingLabel({pending,fetcher}){
   useEffect(()=>{if(!busy&&pending.state==="label")input.current?.focus();},[busy,pending.state,verified.length]);
   function send(intent){
     if(busy)return;
-    fetcher.submit({intent,sessionId:pending.id,barcode},{method:"post"});
+    fetcher.submit({intent,employee,sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
   return <section className="ps-panel" aria-label="Verify shipping label">
@@ -172,39 +180,59 @@ function PendingLabel({pending,fetcher}){
 }
 
 export default function PackingStation(){
-  const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending}=useLoaderData();
+  const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending,own,assigned,employee}=useLoaderData();
   const fetcher=useFetcher();
-  const [employee,setEmployee]=useState("");
-  const nextAfterPacking=useRef(null);
-  const lastCompleted=useRef(null);
-  const locked=Boolean(pending)||fetcher.state!=="idle";
+  const [chosen,setChosen]=useState([]);
+  const [operator,setOperator]=useState(employee?.id||"");
+  const [releaseOpen,setReleaseOpen]=useState(false);
+  const busy=fetcher.state!=="idle";
   const navigate=useNavigate();
-  const href=order=>"/app/packing-station?"+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,after,order}).filter(([,v])=>v)));
-  function rememberNext(){const i=orders.findIndex(o=>o.id===selected?.id);nextAfterPacking.current=orders[i+1]?.id||"none";}
-  useEffect(()=>{
-    if(fetcher.state!=="idle"||pending||!fetcher.data?.completed||lastCompleted.current===fetcher.data)return;
-    lastCompleted.current=fetcher.data;
-    const nextId=nextAfterPacking.current;
-    if(nextId==="none")navigate(href("none"));
-    else if(nextId&&orders.some(o=>o.id===nextId)&&selected?.id!==nextId)navigate(href(nextId));
-  },[fetcher.state,fetcher.data,pending,orders,selected?.id]);
+  const href=(changes={})=>"/app/packing-station?"+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,employee:employee?.id,after,...changes}).filter(([,v])=>v)));
+  useEffect(()=>{setOperator(employee?.id||"");setChosen([]);setReleaseOpen(false);},[employee?.id,country,carrier,after,own.length]);
+  function assign(){
+    if(!employee||busy||!chosen.length)return;
+    const data=new FormData();
+    data.set("intent","assign");data.set("employee",employee.id);
+    for(const id of orders.filter(o=>chosen.includes(o.id)).map(o=>o.id))data.append("orderIds",id);
+    fetcher.submit(data,{method:"post"});
+  }
   function skipOrder(){
-    if(!selected||locked)return;
-    const index=orders.findIndex(o=>o.id===selected.id);
-    const nextOrder=orders[index+1];
-    navigate(href(nextOrder?.id||"none"));
+    if(!selected||busy)return;
+    fetcher.submit({intent:"skip",employee:employee.id,orderId:selected.id},{method:"post"});
+  }
+  function releaseBatch(){
+    if(busy||pending||!employee)return;
+    setReleaseOpen(false);
+    fetcher.submit({intent:"releaseBatch",employee:employee.id},{method:"post"});
   }
   return <main className="packing-station">
     <header className="ps-header"><div><p className="ps-eyebrow">MINE · COURIER APP</p><h1>Packing Station</h1><p>Scan. Pack. Verify.</p></div><Link to="/app">Prepare Orders</Link></header>
-    {fetcher.data?.completed&&!pending&&<p className="ps-feedback ps-success" role="status">Shipping label verified. Package completed.</p>}
-    {!locked&&<Form method="get" className="ps-filters">
-      <label className="ps-field">Country<select name="country" defaultValue={country}><option value="">All countries</option><option value="GR">Greece</option><option value="CY">Cyprus</option><option value="BG">Bulgaria</option></select></label>
-      <label className="ps-field">Courier<select name="carrier" defaultValue={carrier}><option value="">All couriers</option><option>ACS</option><option>Geniki</option></select></label>
-      <button>Apply</button>
-    </Form>}
-    <div className="ps-layout">
-      <aside className="ps-panel ps-queue"><h2>Order queue</h2><p>{orders.length} unfulfilled orders on this page</p>{orders.map(o=>locked?<div className="ps-queue-link" key={o.id}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></div>:<Link className="ps-queue-link" aria-current={o.id===selected?.id?"page":undefined} key={o.id} to={href(o.id)}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></Link>)}{next&&!locked&&<Link to={"/app/packing-station?"+new URLSearchParams({country,carrier,after:next})}>Next page →</Link>}</aside>
-      {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={orders.findIndex(o=>o.id===selected.id)} total={orders.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee} setEmployee={setEmployee} onBeforeSubmit={rememberNext}/>:<section className="ps-panel"><h2>{orders.length?"Select an unfulfilled order":"No pending orders on this page"}</h2><p>Choose an order or open the next page.</p></section>}
+    <div className="ps-filters">
+      <label className="ps-field">Employee<select value={operator} disabled={busy} onChange={e=>{setOperator(e.target.value);navigate(href({employee:e.target.value,after:null}));}}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+      {own.length>0&&<strong className="ps-chip">{own.length} assigned order(s)</strong>}
+      {!own.length&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>navigate(href())}>Refresh orders</button>}
     </div>
+    {fetcher.data?.completed&&!pending&&<p className="ps-feedback ps-success" role="status">Shipping label verified. Package completed.</p>}
+    {own.length>0?<div className="ps-layout">
+      <aside className="ps-panel ps-queue"><h2>Assigned to {employee.name}</h2><p>{own.length} remaining · processed in order</p>{own.map((o,i)=><div className="ps-queue-link" aria-current={i===0?"page":undefined} key={o.id}><strong>{o.orderName}</strong><span>{o.carrier} · {i===0?"Current":"Queued"}</span></div>)}
+      {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>Release remaining orders</button>{releaseOpen&&<div className="ps-skip"><small>Clear the packing area first. All remaining orders will return to the unfulfilled list.</small><button type="button" disabled={busy} onClick={releaseBatch}>Confirm release</button></div>}</>}
+      </aside>
+      {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher} employee={employee.id}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={0} total={own.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee.id}/>:null}
+    </div>:<section className="ps-panel" aria-label="Select unfulfilled orders">
+      <div className="ps-order-head"><div><h2>Unfulfilled orders</h2><p>Choose an employee, select orders and start packing.</p></div><strong className="ps-chip">{chosen.length} selected</strong></div>
+      <Form method="get" className="ps-filters">
+        <input type="hidden" name="employee" value={employee?.id||""}/>
+        <label className="ps-field">Country<select name="country" defaultValue={country}><option value="">All countries</option><option value="GR">Greece</option><option value="CY">Cyprus</option><option value="BG">Bulgaria</option></select></label>
+        <label className="ps-field">Courier<select name="carrier" defaultValue={carrier}><option value="">All couriers</option><option>ACS</option><option>Geniki</option></select></label>
+        <button disabled={busy}>Apply</button>
+      </Form>
+      {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
+      <label className="ps-select-all"><input type="checkbox" disabled={!employee||busy||!orders.length} checked={orders.length>0&&orders.every(o=>chosen.includes(o.id))} onChange={e=>setChosen(e.target.checked?orders.map(o=>o.id):[])}/> Select all on this page</label>
+      <div className="ps-items">{orders.map(o=><label key={o.id} className="ps-item ps-select-order"><input type="checkbox" disabled={!employee||busy} checked={chosen.includes(o.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}/><div className="ps-product"><strong>{o.name}</strong><span>{o.recipient||"Recipient"} · {o.country} · {o.carrier||"Unassigned"}</span>{o.tags?.length>0&&<small>{o.tags.join(" · ")}</small>}</div><span className="ps-chip">{o.cod.enabled?"COD":"No COD"}</span></label>)}</div>
+      {!orders.length&&<p>No unassigned orders on this page.</p>}
+      {next&&<Link to={href({after:next})}>Next page →</Link>}
+      <button type="button" disabled={busy||!employee||!chosen.length} onClick={assign}>{busy?"Assigning…":"Start packing · "+chosen.length+" order(s)"}</button>
+      {assigned.length>0&&<details className="ps-options"><summary><strong>Assigned orders · {assigned.length}</strong><span className="ps-option-edit">View</span></summary><div className="ps-items">{assigned.map(o=><div className="ps-item" key={o.orderId}><div className="ps-product"><strong>{o.orderName}</strong><span>Assigned to {employees.find(e=>e.id===o.employeeId)?.name||"Employee"}</span></div><small>{o.state}</small></div>)}</div></details>}
+    </section>}
   </main>;
 }
