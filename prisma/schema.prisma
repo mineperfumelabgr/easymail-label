@@ -200,3 +200,19 @@ model GenikiDailyHandover {
   confirmations Int @default(1)
   @@id([shop, date, environment])
 }
+
+// A single packing bench per shop. Keep only the active print/verification gate.
+model PackingStationPending {
+  id        String   @id @default(cuid())
+  shop      String   @unique
+  orderId   String
+  orderName String
+  employeeId String
+  carrier   String
+  state     String   @default("issuing")
+  labels    Json     @default("[]")
+  verified  Json     @default("[]")
+  message   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
