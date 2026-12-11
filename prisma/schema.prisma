@@ -201,18 +201,21 @@ model GenikiDailyHandover {
   @@id([shop, date, environment])
 }
 
-// A single packing bench per shop. Keep only the active print/verification gate.
+// Shared packing queue: a Shopify order is reserved by at most one employee.
 model PackingStationPending {
   id        String   @id @default(cuid())
-  shop      String   @unique
+  shop      String
   orderId   String
   orderName String
   employeeId String
   carrier   String
-  state     String   @default("issuing")
+  position  Int
+  state     String   @default("queued")
   labels    Json     @default("[]")
   verified  Json     @default("[]")
   message   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@unique([shop, orderId])
+  @@index([shop, employeeId, position])
 }
