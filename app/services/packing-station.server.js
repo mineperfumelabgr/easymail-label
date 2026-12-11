@@ -84,7 +84,7 @@ export async function packingQueue(admin,shop,employeeId){
 }
 
 export async function packingOrderSummary(admin,id){
-  const {data}=await withOrderContacts(admin,fields=>`query($id:ID!){order(id:$id){id name note tags sourceName test cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}`,{id});
+  const {data}=await withOrderContacts(admin,fields=>`query($id:ID!){order(id:$id){id name note tags sourceName test cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}`,{id});
   return data.order;
 }
 
