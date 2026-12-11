@@ -24,7 +24,7 @@ export async function loader({request}) {
   const orders=queue.data.orders.nodes.filter(o=>!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&o.shippingAddress)
     .map(o=>({id:o.id,name:o.name,country:o.shippingAddress.countryCodeV2,recipient:o.shippingAddress.name,carrier:rules[o.shippingAddress.countryCodeV2]||"",cod:orderCod(o),test:o.test,note:o.note||"",tags:o.tags||[]}))
     .filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
-  const selected=pending||p.get("order")==="none"?null:orders.find(o=>o.id===p.get("order"))||orders[0]||null;
+  const selected=(pending||p.get("order")==="none")?null:orders.find(o=>o.id===p.get("order"))||orders[0]||null;
   const today=packingToday();
   let lines=[], warning="";
   if(selected)try {
@@ -62,6 +62,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const required=lines.reduce((n,line)=>n+line.quantity,0);
   const productsComplete=allVerified(lines,counts);
   const complete=productsComplete&&noteConfirmed&&samplesConfirmed;
+  const validShipping=["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
   useEffect(()=>()=>{audio.current?.close().catch(()=>{});},[]);
   function tone(ok){
     try{
@@ -85,7 +86,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     setRaw("");input.current?.focus();
   }
   function submitPacking(){
-    if(!complete||!employee||warning||busy)return;
+    if(!complete||!validShipping||!employee||warning||busy)return;
     const data=new FormData();
     for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples)}))data.set(key,value);
     for(const code of scans)data.append("scan",code);
@@ -120,11 +121,11 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
         <label className="ps-field">Cash on delivery<select value={shipping.cod} onChange={e=>patchShipping("cod",e.target.value)} disabled={order.country!=="GR"}><option value="auto">Automatic (Shopify)</option><option value="yes">Yes — COD</option><option value="no">No COD</option></select></label>
         {codEnabled&&<label className="ps-field">Collect (€)<input type="number" min=".01" step=".01" value={shipping.amount} onChange={e=>setShipping(s=>({...s,amount:e.target.value,cod:"yes"}))}/></label>}
         <label className="ps-field">Parcels<input type="number" min="1" max="5" step="1" value={shipping.pieces} onChange={e=>patchShipping("pieces",e.target.value)}/></label>
-        <label className="ps-field">Weight (kg)<input type="number" min=".01" step=".01" value={shipping.weight} onChange={e=>patchShipping("weight",e.target.value)}/></label>
+        {shipping.carrier==="Geniki"&&<label className="ps-field">Weight (kg)<input type="number" min=".01" step=".01" value={shipping.weight} onChange={e=>patchShipping("weight",e.target.value)}/></label>}
       </div>
       <div className="ps-option-footer"><small>Overrides apply only to this order.</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>Restore defaults</button></div>
     </details>
-    <div className="ps-actions"><button type="button" disabled={busy||!employee||!!warning||!complete} onClick={submitPacking}>{busy?"Preparing shipment…":"Complete & Print Shipping Label"}</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setCounts({});setScans([]);setConfirmedSamples(0);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}>Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order →</button></div>
+    <div className="ps-actions"><button type="button" disabled={busy||!employee||!!warning||!complete||!validShipping} onClick={submitPacking}>{busy?"Preparing shipment…":"Complete & Print Shipping Label"}</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setCounts({});setScans([]);setConfirmedSamples(0);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}>Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order →</button></div>
     {skipOpen&&<section className="ps-skip" aria-label="Skip order"><strong>Skip {order.name}?</strong><p>This order stays in the unfulfilled queue. No voucher will be created.</p>{(verified>0||confirmedSamples>0)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}<div className="ps-actions"><button type="button" disabled={busy} onClick={onSkip}>Confirm skip &amp; continue</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(false)}>Cancel</button></div></section>}
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
   </section>;
@@ -149,7 +150,7 @@ function PendingLabel({pending,fetcher}){
     {result?.warnings?.length>0&&<p role="status">{result.warnings.join(" · ")}</p>}
     {pending.state==="label"?<>
       <p className="ps-feedback ps-success">Voucher issued and Shopify fulfillment confirmed.</p>
-      {result?.pdf&&<PrintDocuments result={result}/>}
+      {result?.pdf&&<PrintDocuments result={result} onPrintEnd={()=>input.current?.focus()}/>}
       <div className="ps-progress-heading"><strong>Shipping labels verified</strong><strong>{verified.length}/{labels.length}</strong></div>
       <p>Apply the correct label to the package and scan its barcode. Verify every parcel before continuing.</p>
       <ul className="ps-label-list">{labels.map(n=><li key={n}>{verified.includes(n)?"✓ ":"○ "}{n}</li>)}</ul>
@@ -172,9 +173,20 @@ export default function PackingStation(){
   const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending}=useLoaderData();
   const fetcher=useFetcher();
   const [employee,setEmployee]=useState("");
+  const nextAfterPacking=useRef(null);
+  const lastCompleted=useRef(null);
   const locked=Boolean(pending)||fetcher.state!=="idle";
   const navigate=useNavigate();
   const href=order=>"/app/packing-station?"+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,after,order}).filter(([,v])=>v)));
+  useEffect(()=>{
+    if(selected&&fetcher.state==="idle"&&!pending&&!fetcher.data?.completed){const i=orders.findIndex(o=>o.id===selected.id);nextAfterPacking.current=orders[i+1]?.id||null;}
+  },[selected?.id,orders,pending,fetcher.state,fetcher.data]);
+  useEffect(()=>{
+    if(fetcher.state!=="idle"||pending||!fetcher.data?.completed||lastCompleted.current===fetcher.data)return;
+    lastCompleted.current=fetcher.data;
+    const nextId=nextAfterPacking.current;
+    if(nextId&&orders.some(o=>o.id===nextId)&&selected?.id!==nextId)navigate(href(nextId));
+  },[fetcher.state,fetcher.data,pending,orders,selected?.id]);
   function skipOrder(){
     if(!selected||locked)return;
     const index=orders.findIndex(o=>o.id===selected.id);
