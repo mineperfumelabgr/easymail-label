@@ -1,6 +1,8 @@
 import db from "../db.server";
 import {adminGraphql,parseCodAmountOverride} from "./acs-create-label.server";
-import {issue} from "./courier-workspace.server";
+import {issue,rulesFor} from "./courier-workspace.server";
+import {withOrderContacts} from "./shopify-order-details.server";
+import {matchesFulfillmentScope} from "./order-display";
 import {batchPickupDate} from "./batch-pickup-date";
 import {genikiLive,genikiSandbox,isCourierTestShop} from "./geniki.server";
 import {extractPdfBytesFromAcsResponse,printAcsVoucher} from "./acs.server";
@@ -75,8 +77,57 @@ async function readyToPrint(admin,shop,pending){
   catch(e){return {error:"Voucher issued. Printing failed: "+e.message+". Reprint the existing label."};}
 }
 
+export async function packingQueue(admin,shop,employeeId){
+  const employee=employeeId?await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}}):null;
+  const assigned=await db.packingStationPending.findMany({where:{shop},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id):[]};
+}
+
+export async function packingOrderSummary(admin,id){
+  const {data}=await withOrderContacts(admin,fields=>`query($id:ID!){order(id:$id){id name note tags sourceName test cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}`,{id});
+  return data.order;
+}
+
 export async function packingAction(admin,shop,f){
   const intent=String(f.get("intent")||"");
+  const employeeId=String(f.get("employee")||"");
+  const employee=await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}});
+  if(!employee)throw new Error("Choose an employee.");
+  const first=()=>db.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  if(intent==="assign"){
+    const ids=[...new Set(f.getAll("orderIds").map(String))];
+    if(!ids.length||ids.length>50||ids.some(id=>!/^gid:\/\/shopify\/Order\/\d+$/.test(id)))throw new Error("Select between 1 and 50 orders.");
+    if(await first())throw new Error("Finish or release your current batch first.");
+    const rules=await rulesFor(shop);
+    const rows=[];
+    for(const id of ids){
+      const o=await packingOrderSummary(admin,id);
+      if(!o||!matchesFulfillmentScope(o,"unfulfilled")||isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("An order is no longer eligible. Refresh the list.");
+      const details=await packingOrder(admin,id);
+      if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Prepare Orders.");
+      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:rules[o.shippingAddress.countryCodeV2],position:rows.length});
+    }
+    try{
+      await db.$transaction(async tx=>{
+        if(await tx.packingStationPending.findFirst({where:{shop,employeeId}}))throw new Error("Employee already has an assigned batch.");
+        await tx.packingStationPending.createMany({data:rows});
+      },{isolationLevel:"Serializable"});
+    }catch(e){if(["P2002","P2034"].includes(e.code))throw new Error("One or more orders were just assigned to another employee. Refresh and select again.");throw e;}
+    return {assigned:true};
+  }
+  if(intent==="skip"){
+    const pending=await first();
+    if(!pending||pending.orderId!==String(f.get("orderId"))||pending.state!=="queued")throw new Error("This order cannot be skipped now.");
+    const removed=await db.packingStationPending.deleteMany({where:{id:pending.id,shop,employeeId,state:"queued"}});
+    if(!removed.count)throw new Error("Order changed. Reload.");
+    return {skipped:true};
+  }
+  if(intent==="releaseBatch"){
+    const current=await first();
+    if(current&&current.state!=="queued")throw new Error("Resolve the current shipping label before releasing the batch.");
+    await db.packingStationPending.deleteMany({where:{shop,employeeId,state:"queued"}});
+    return {released:true};
+  }
   if(intent==="complete"){
     const id=String(f.get("orderId")||"");
     const carrier=String(f.get("carrier")||"");
@@ -86,9 +137,8 @@ export async function packingAction(admin,shop,f){
     if(mode==="yes"&&!String(f.get("amount")||"").trim())throw new Error("Enter COD amount.");
     const pickupDate=batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
     const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
-    const employee=await db.employee.findFirst({where:{shop,id:String(f.get("employee")||"")},select:{id:true,name:true}});
-    if(!employee)throw new Error("Choose an employee.");
-    if(await db.packingStationPending.findUnique({where:{shop}}))throw new Error("Finish the active packing order first.");
+    const pending=await first();
+    if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
     const order=await packingOrder(admin,id);
     if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Prepare Orders.");
     if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Prepare Orders.");
@@ -98,9 +148,11 @@ export async function packingAction(admin,shop,f){
     verifyScans(lines,scans);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
     if(Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
-    const pending=await db.packingStationPending.create({data:{shop,orderId:id,orderName:order.name,employeeId:employee.id,carrier}});
+    const claimed=await db.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier}});
+    if(!claimed.count)throw new Error("Order already being processed. Reload.");
+    pending.carrier=carrier;
     try{
-      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount});
+      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id});
       const warnings=[];
       try{await orderTag(admin,id,carrier.toUpperCase()+"_LABEL_ERROR",false);}catch(e){warnings.push(e.message);}
       if(row.preparedBy)try{await orderTag(admin,id,row.preparedBy,true);}catch(e){warnings.push(e.message);}
@@ -111,7 +163,7 @@ export async function packingAction(admin,shop,f){
       return {error:e.message};
     }
   }
-  const pending=await db.packingStationPending.findUnique({where:{shop}});
+  const pending=await first();
   if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
   if(intent==="recover"){
     if(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()<120000)throw new Error("Voucher request is still in progress. Do not retry it.");
