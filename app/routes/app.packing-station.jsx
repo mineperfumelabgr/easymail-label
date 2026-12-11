@@ -8,7 +8,7 @@ import { rulesFor } from "../services/courier-workspace.server";
 import { withOrderContacts } from "../services/shopify-order-details.server";
 import { isPosOrder, isStorePickup, matchesFulfillmentScope } from "../services/order-display";
 import { orderCod } from "../services/order-cod";
-import { remainingLines, scanProduct, allVerified, giftSampleCount } from "../services/packing-station";
+import { scanProduct, allVerified, giftSampleCount } from "../services/packing-station";
 import "../styles/packing-station.css";
 
 export async function loader({request}) {
@@ -41,7 +41,7 @@ export async function action({request}){
   catch(e){return {error:String(e.message||"Packing request failed.")};}
 }
 
-function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,setEmployee}){
+function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,setEmployee,onBeforeSubmit}){
   const [counts,setCounts]=useState({});
   const [scans,setScans]=useState([]);
   const busy=fetcher.state!=="idle";
@@ -61,9 +61,10 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
   const productsComplete=allVerified(lines,counts);
-  const complete=productsComplete&&noteConfirmed&&samplesConfirmed;
+  const complete=productsComplete&&noteConfirmed&&samplesConfirmed&&!notice?.error;
   const validShipping=["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
   useEffect(()=>()=>{audio.current?.close().catch(()=>{});},[]);
+  useEffect(()=>{if(employee&&!warning)input.current?.focus();},[employee,warning]);
   function tone(ok){
     try{
       const Audio=window.AudioContext||window.webkitAudioContext;
@@ -79,7 +80,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   }
   function scan(e){
     e.preventDefault();
-    if(busy||!employee||warning||!raw.trim())return;
+    if(busy||!employee||warning||notice?.error||!raw.trim())return;
     const r=scanProduct(lines,counts,raw);
     if(r.error){setNotice({error:true,text:r.error});tone(false);}
     else {setCounts(r.counts);setScans(old=>[...old,raw.trim()]);setNotice({error:false,text:"Product verified"});tone(true);}
@@ -90,13 +91,14 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     const data=new FormData();
     for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples)}))data.set(key,value);
     for(const code of scans)data.append("scan",code);
+    onBeforeSubmit();
     fetcher.submit(data,{method:"post"});
   }
   return <section className="ps-panel" aria-label="Current order">
     <div className="ps-order-head"><div><p className="ps-eyebrow">ORDER {index+1} OF {total} · CURRENT PAGE</p><h2>{order.name}</h2><p>{order.recipient||"Recipient"} · {order.country} · {order.carrier||"No courier assigned"}{order.test?" · TEST":""}</p></div><strong className="ps-chip">{order.cod.enabled?"COD":"Review payment"}</strong></div>
     <label className="ps-field">Prepared by<select value={employee} onChange={e=>{setEmployee(e.target.value);if(e.target.value)setTimeout(()=>input.current?.focus(),0);}}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
     {order.tags?.length>0&&<div className="ps-tags" aria-label="Order tags"><strong>Order tags</strong><div>{order.tags.map(tag=><span className="ps-tag" key={tag}>{tag}</span>)}</div></div>}
-    {note&&<section className={"ps-note "+(noteConfirmed?"ps-note-confirmed":"")} aria-label="Order notes"><strong>Order notes · Action required</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?"✓ Notes read & followed":"Confirm notes read & followed"}</button></section>}
+    {note&&<section className={"ps-note "+(noteConfirmed?"ps-note-confirmed":"")} aria-label="Order notes"><strong>Order notes · Action required</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy} onClick={()=>{setAcknowledgedNote(noteConfirmed?null:note);input.current?.focus();}}>{noteConfirmed?"✓ Notes read & followed":"Confirm notes read & followed"}</button></section>}
     {warning&&<p role="alert" className="ps-feedback ps-error">{warning}</p>}
     <div className="ps-progress-heading"><strong>Products verified</strong><strong>{verified}/{required}</strong></div>
     <progress max={required||1} value={verified} aria-label="Products verified"/>
@@ -108,10 +110,10 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     {samples>0&&<div className={"ps-item ps-gift "+(samplesConfirmed?"ps-verified":"")}><div className="ps-placeholder" aria-hidden="true">✦</div><div className="ps-product"><strong>Complimentary samples</strong><span>Add {samples} free fragrance samples · no barcode required</span><button type="button" className="ps-secondary" aria-pressed={samplesConfirmed} disabled={!employee||!!warning} onClick={()=>{setConfirmedSamples(samplesConfirmed?0:samples);input.current?.focus();}}>{samplesConfirmed?"✓ Samples added":"Confirm samples added"}</button></div><strong className="ps-count">{samplesConfirmed?samples:0}/{samples}</strong></div>}
     </div>
     <form onSubmit={scan} className="ps-scanner">
-      <label className="ps-field">Product barcode<input ref={input} value={raw} onChange={e=>setRaw(e.target.value)} disabled={!employee||!!warning} autoComplete="off" placeholder="Scan barcode and press Enter"/></label>
-      <button type="submit" disabled={!employee||!!warning||!raw.trim()}>Verify</button>
+      <label className="ps-field">Product barcode<input ref={input} value={raw} onChange={e=>setRaw(e.target.value)} disabled={busy||!employee||!!warning||!!notice?.error} autoComplete="off" placeholder="Scan barcode and press Enter"/></label>
+      <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||!raw.trim()}>Verify</button>
     </form>
-    {notice&&<p role={notice.error?"alert":"status"} className={"ps-feedback "+(notice.error?"ps-error":"ps-success")}>{notice.text}</p>}
+    {notice&&<div role={notice.error?"alert":"status"} className={"ps-feedback "+(notice.error?"ps-error":"ps-success")}>{notice.text}{notice.error&&<div className="ps-error-recovery"><p>Remove the incorrect or extra item before continuing.</p><button type="button" className="ps-secondary" onClick={()=>{setNotice(null);setTimeout(()=>input.current?.focus(),0);}}>Item removed — Continue scanning</button></div>}</div>}
     {complete?<p className="ps-feedback ps-success" role="status">All packing checks completed.</p>:productsComplete&&<p className="ps-feedback" role="status">Products verified. Complete remaining manual checks before shipping.</p>}
     <details className="ps-options">
       <summary><span><strong>Shipping settings</strong><small>{shipping.carrier||"Choose courier"} · {shipping.pickupDate} · {codEnabled?"COD €"+shipping.amount:"No COD"} · {shipping.pieces} parcel(s)</small></span><span className="ps-option-edit">Edit</span></summary>
@@ -178,14 +180,13 @@ export default function PackingStation(){
   const locked=Boolean(pending)||fetcher.state!=="idle";
   const navigate=useNavigate();
   const href=order=>"/app/packing-station?"+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,after,order}).filter(([,v])=>v)));
-  useEffect(()=>{
-    if(selected&&fetcher.state==="idle"&&!pending&&!fetcher.data?.completed){const i=orders.findIndex(o=>o.id===selected.id);nextAfterPacking.current=orders[i+1]?.id||null;}
-  },[selected?.id,orders,pending,fetcher.state,fetcher.data]);
+  function rememberNext(){const i=orders.findIndex(o=>o.id===selected?.id);nextAfterPacking.current=orders[i+1]?.id||"none";}
   useEffect(()=>{
     if(fetcher.state!=="idle"||pending||!fetcher.data?.completed||lastCompleted.current===fetcher.data)return;
     lastCompleted.current=fetcher.data;
     const nextId=nextAfterPacking.current;
-    if(nextId&&orders.some(o=>o.id===nextId)&&selected?.id!==nextId)navigate(href(nextId));
+    if(nextId==="none")navigate(href("none"));
+    else if(nextId&&orders.some(o=>o.id===nextId)&&selected?.id!==nextId)navigate(href(nextId));
   },[fetcher.state,fetcher.data,pending,orders,selected?.id]);
   function skipOrder(){
     if(!selected||locked)return;
@@ -203,7 +204,7 @@ export default function PackingStation(){
     </Form>}
     <div className="ps-layout">
       <aside className="ps-panel ps-queue"><h2>Order queue</h2><p>{orders.length} unfulfilled orders on this page</p>{orders.map(o=>locked?<div className="ps-queue-link" key={o.id}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></div>:<Link className="ps-queue-link" aria-current={o.id===selected?.id?"page":undefined} key={o.id} to={href(o.id)}><strong>{o.name}</strong><span>{o.country} · {o.carrier||"Unassigned"}</span></Link>)}{next&&!locked&&<Link to={"/app/packing-station?"+new URLSearchParams({country,carrier,after:next})}>Next page →</Link>}</aside>
-      {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={orders.findIndex(o=>o.id===selected.id)} total={orders.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee} setEmployee={setEmployee}/>:<section className="ps-panel"><h2>{orders.length?"Select an unfulfilled order":"No pending orders on this page"}</h2><p>Choose an order or open the next page.</p></section>}
+      {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={orders.findIndex(o=>o.id===selected.id)} total={orders.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee} setEmployee={setEmployee} onBeforeSubmit={rememberNext}/>:<section className="ps-panel"><h2>{orders.length?"Select an unfulfilled order":"No pending orders on this page"}</h2><p>Choose an order or open the next page.</p></section>}
     </div>
   </main>;
 }
