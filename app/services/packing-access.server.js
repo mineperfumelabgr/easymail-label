@@ -3,8 +3,8 @@ import {createCookie} from "react-router";
 import db from "../db.server";
 import {unauthenticated} from "../shopify.server";
 
-const deviceCookie=createCookie("__Secure-mine_packing_device",{httpOnly:true,secure:true,sameSite:"strict",path:"/packing",maxAge:60*60*24*365});
-const sessionCookie=createCookie("__Secure-mine_packing_session",{httpOnly:true,secure:true,sameSite:"strict",path:"/packing",maxAge:60*60*12});
+const deviceCookie=createCookie("__Host-mine_packing_device",{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:60*60*24*365});
+const sessionCookie=createCookie("__Host-mine_packing_session",{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:60*60*12});
 const digest=value=>createHash("sha256").update(value).digest("hex");
 const randomToken=()=>randomBytes(32).toString("base64url");
 const secret=()=>{const value=process.env.SHOPIFY_API_SECRET;if(!value)throw new Error("Packing authentication is not configured.");return value;};
