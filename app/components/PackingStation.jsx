@@ -48,7 +48,7 @@ function Steps({stage}){
 
 function CurrentOrderBar({order,pending,codOverride,total}){
   const tags=(order?.tags||[]).filter(tag=>String(tag).trim().toUpperCase()!=="COD");
-  const cod=codOverride?.orderId===order?.id?codOverride.enabled:!!order?.cod?.enabled;
+  const cod=codOverride&&order&&codOverride.orderId===order.id?codOverride.enabled:!!order?.cod?.enabled;
   return <section className="ps-sticky-order" aria-label="Current order" aria-live="polite">
     <div className="ps-sticky-main"><strong className="ps-sticky-number">{order?.name||pending?.orderName}</strong><strong className="ps-sticky-name">{order?.customerName||order?.recipient||"Customer name unavailable"}</strong><span className="ps-sticky-country">{order?.country||"—"}</span><PaymentChip cod={cod} financialStatus={order?.financialStatus}/>{order?.test&&<span className="ps-chip ps-chip-cod">TEST</span>}</div>
     {(tags.length>0||(order?.recipient&&order?.customerName&&order.recipient!==order.customerName))&&<div className="ps-sticky-details">{order?.recipient&&order?.customerName&&order.recipient!==order.customerName&&<span className="ps-sticky-recipient">Recipient: {order.recipient}</span>}{tags.map(tag=><span className="ps-tag" key={tag}>{tag}</span>)}</div>}
@@ -257,7 +257,7 @@ export default function PackingStation({standalone=false}){
     {own.length>0&&<CurrentOrderBar order={selected} pending={pending} codOverride={pending?null:codOverride} total={own.length}/>}
     {own.length>0?<div className="ps-layout">
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>My queue</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length} remaining · processed in order</p>{own.map((o,i)=><div className="ps-queue-link" aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName}</strong><span>{o.carrier} · {i===0?"In progress":"Queued"}</span></div>{i===0&&<PsIcon name="arrow" size={17}/>}</div>)}
-      {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>Release remaining orders</button>{releaseOpen&&<div className="ps-skip"><small>Clear the packing area first. All remaining orders will return to the unfulfilled list.</small><button type="button" disabled={busy} onClick={releaseBatch}>Confirm release</button></div>}</>}
+      {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>Release remaining orders</button>{releaseOpen&&<div className="ps-skip"><small>Clear the packing area first. All remaining orders will return to the unfulfilled list.</small><button type="button" disabled={busy} onClick={releaseBatch}>Confirm release</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
       </aside>
       {pending?<PendingLabel key={pending.id} pending={pending} fetcher={fetcher} employee={employee.id} standalone={standalone}/>:selected?<Scanner key={selected.id} order={selected} lines={lines} employees={employees} warning={warning} index={0} total={own.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee.id} onCodChange={setCodOverride}/>:null}
     </div>:<section className="ps-panel ps-selection-panel" aria-label="Select unfulfilled orders">
