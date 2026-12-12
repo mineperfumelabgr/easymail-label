@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit} from "react-router";
+import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
 import PackingStation from "../components/PackingStation";
 import {loadPackingPage} from "../services/packing-page.server";
 import {packingAction} from "../services/packing-station.server";
@@ -84,6 +84,14 @@ function LoginScreen({mode,deviceName}){
 }
 export default function PackingWeb(){
   const page=useLoaderData();
+  const revalidator=useRevalidator();
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==="visible")revalidator.revalidate();};
+    const restored=event=>{if(event.persisted)refresh();};
+    document.addEventListener("visibilitychange",refresh);
+    window.addEventListener("pageshow",restored);
+    return ()=>{document.removeEventListener("visibilitychange",refresh);window.removeEventListener("pageshow",restored);};
+  },[revalidator.revalidate]);
   useEffect(()=>{
     // This service worker never caches orders, credentials or customer data.
     if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
