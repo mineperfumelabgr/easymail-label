@@ -300,3 +300,11 @@
  .packing-station .ps-touch-stepper{grid-template-columns:56px minmax(0,1fr) 56px}
  .packing-station .ps-note-intro{padding:13px}
 }
+
+.packing-station .ps-note-reference{display:block}
+.packing-station .ps-note-reference summary{list-style:none;cursor:pointer;min-height:44px}
+.packing-station .ps-note-reference summary::-webkit-details-marker{display:none}
+.packing-station .ps-note-reference summary>span:nth-child(2){flex:1}
+.packing-station .ps-note-reference .ps-touch-expand{background:#f7e3bb;color:#754b11;min-width:44px;height:44px}
+.packing-station .ps-note-reference[open] .ps-touch-expand::before{content:"−"}
+.packing-station .ps-note-reference p{margin:8px 0 0;padding-top:10px;border-top:1px solid #e4c28a;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
