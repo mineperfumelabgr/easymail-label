@@ -51,10 +51,14 @@ model Employee {
   shop           String
   name           String
   normalizedName String
+  packingPinHash String?
+  packingPinKey String?
+  packingEnabled Boolean @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   @@unique([shop, normalizedName])
+  @@unique([shop, packingPinKey])
   @@index([shop, name])
 }
 
@@ -218,4 +222,21 @@ model PackingStationPending {
   updatedAt DateTime @updatedAt
   @@unique([shop, orderId])
   @@index([shop, employeeId, position])
+}
+
+model PackingDevice {
+  id String @id @default(cuid())
+  shop String
+  name String
+  tokenHash String? @unique
+  pairHash String? @unique
+  pairExpires DateTime?
+  revokedAt DateTime?
+  lastSeenAt DateTime?
+  sessionHash String? @unique
+  sessionExpires DateTime?
+  employeeId String?
+  lastPinAttemptAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([shop, employeeId])
 }
