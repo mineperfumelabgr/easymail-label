@@ -18,6 +18,7 @@ export default function App() {
     <AppProvider embedded apiKey={apiKey}>
       <s-app-nav>
         <s-link href="/app">Home</s-link>
+        <s-link href="/app/packing-station">Packing Station</s-link>
         <s-link href="/app?view=daily">Daily Labels</s-link>
         <s-link href="/app/acs-operations">ACS Operations</s-link>
         <s-link href="/app/geniki-operations">Geniki Operations</s-link>

@@ -200,3 +200,22 @@ model GenikiDailyHandover {
   confirmations Int @default(1)
   @@id([shop, date, environment])
 }
+
+// Shared packing queue: a Shopify order is reserved by at most one employee.
+model PackingStationPending {
+  id        String   @id @default(cuid())
+  shop      String
+  orderId   String
+  orderName String
+  employeeId String
+  carrier   String
+  position  Int
+  state     String   @default("queued")
+  labels    Json     @default("[]")
+  verified  Json     @default("[]")
+  message   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([shop, orderId])
+  @@index([shop, employeeId, position])
+}

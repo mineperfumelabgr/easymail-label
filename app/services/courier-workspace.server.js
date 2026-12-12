@@ -21,6 +21,9 @@ export async function rulesFor(shop) {
 
 export async function issue(admin, shop, orderId, carrier, weight, options = {}) {
   if (!["ACS", "Geniki"].includes(carrier)) throw new Error("Choose a courier");
+  const reservation=await db.packingStationPending.findUnique({where:{shop_orderId:{shop,orderId}},select:{id:true,state:true}});
+  if(reservation&&(reservation.id!==options.packingSessionId||reservation.state!=="issuing"))throw new Error("Order assigned to Packing Station. Complete or release it there first.");
+  if(options.packingSessionId&&!reservation)throw new Error("Packing reservation expired. Reload.");
   const { data } = await withOrderContacts(
     admin,
     fields=>`query($id:ID!){order(id:$id){
