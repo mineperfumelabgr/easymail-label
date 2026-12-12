@@ -8,7 +8,7 @@ import { rulesFor } from "../services/courier-workspace.server";
 import { withOrderContacts } from "../services/shopify-order-details.server";
 import { isPosOrder, isStorePickup, matchesFulfillmentScope } from "../services/order-display";
 import { orderCod } from "../services/order-cod";
-import { scanProduct, allVerified, giftSampleCount } from "../services/packing-station";
+import { scanGuidedProduct, nextPackingLine, packingChecklist, allVerified, giftSampleCount } from "../services/packing-station";
 import "../styles/packing-station.css";
 
 export async function loader({request}) {
@@ -31,11 +31,11 @@ export async function loader({request}) {
   const today=packingToday();
   let selected=null,lines=[],warning="";
   if(current&&!pending){
-    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,country:"",recipient:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
     try{
       const summary=await packingOrderSummary(admin,current.orderId);
       if(!summary||!summary.shippingAddress)throw new Error("Order or shipping address no longer available.");
-      Object.assign(selected,{country:summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress.name,cod:orderCod(summary),test:summary.test,note:summary.note||"",tags:summary.tags||[]});
+      Object.assign(selected,{country:summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress.name,customerName:summary.customer?.displayName||summary.shippingAddress.name||"",cod:orderCod(summary),test:summary.test,note:summary.note||"",tags:summary.tags||[]});
       const order=await packingOrder(admin,current.orderId);
       selected.note=order.note||"";selected.tags=order.tags||[];
       lines=await packingLines(admin,order);
@@ -88,20 +88,31 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const [skipOpen,setSkipOpen]=useState(false);
   const [acknowledgedNote,setAcknowledgedNote]=useState(null);
   const [confirmedSamples,setConfirmedSamples]=useState(0);
+  const [wishesConfirmed,setWishesConfirmed]=useState(false);
   const note=String(order.note||"").trim();
   const noteConfirmed=!note||acknowledgedNote===note;
   const samples=giftSampleCount(lines);
   const samplesConfirmed=!samples||confirmedSamples===samples;
   const codEnabled=order.country==="GR"&&(shipping.cod==="yes"||(shipping.cod==="auto"&&order.cod.enabled));
   const patchShipping=(key,value)=>setShipping(s=>({...s,[key]:value}));
-  const input=useRef(null), audio=useRef(null);
+  const input=useRef(null), audio=useRef(null), nextAction=useRef(null);
+  const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
   const productsComplete=allVerified(lines,counts);
-  const complete=productsComplete&&noteConfirmed&&samplesConfirmed&&!notice?.error;
+  const stage=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
+  const complete=stage==="shipping"&&!notice?.error;
   const validShipping=["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
   useEffect(()=>()=>{audio.current?.close().catch(()=>{});},[]);
-  useEffect(()=>{if(employee&&!warning)input.current?.focus();},[employee,warning]);
+  useEffect(()=>{
+    if(!employee||warning||busy||notice?.error||skipOpen)return;
+    const target=stage==="products"?input.current:nextAction.current;
+    if(target){
+      target.focus({preventScroll:true});
+      const rect=target.getBoundingClientRect();
+      if(rect.top<0||rect.bottom>window.innerHeight-110)target.scrollIntoView({block:"center",behavior:"auto"});
+    }
+  },[employee,warning,busy,notice?.error,skipOpen,stage,activeLine?.id]);
   function tone(ok){
     try{
       const Audio=window.AudioContext||window.webkitAudioContext;
@@ -118,39 +129,57 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   function scan(e){
     e.preventDefault();
     if(busy||!employee||warning||notice?.error||!raw.trim())return;
-    const r=scanProduct(lines,counts,raw);
+    const r=scanGuidedProduct(lines,counts,raw);
     if(r.error){setNotice({error:true,text:r.error});tone(false);}
-    else {setCounts(r.counts);setScans(old=>[...old,raw.trim()]);setNotice({error:false,text:"Product verified"});tone(true);}
+    else {setCounts(r.counts);setScans(old=>[...old,raw.trim()]);setNotice({error:false,text:"Correct barcode · "+activeLine.title});tone(true);}
     setRaw("");input.current?.focus();
   }
   function submitPacking(){
     if(!complete||!validShipping||!employee||warning||busy)return;
     const data=new FormData();
-    for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples)}))data.set(key,value);
+    for(const [key,value] of Object.entries({...shipping,intent:"complete",orderId:order.id,employee,note:acknowledgedNote||"",samples:String(confirmedSamples),wishes:wishesConfirmed?"yes":"no"}))data.set(key,value);
     for(const code of scans)data.append("scan",code);
     fetcher.submit(data,{method:"post"});
   }
   return <section className="ps-panel ps-work-panel" aria-label="Current order">
-    <div className="ps-order-head ps-current-head"><div><p className="ps-eyebrow">CURRENT ORDER · {total} REMAINING</p><h2>{order.name}</h2><p>{order.recipient||"Recipient"}</p><div className="ps-meta"><CountryName country={order.country}/><span className="ps-carrier">{order.carrier||"No courier"}</span>{order.test&&<span className="ps-chip ps-chip-cod">TEST</span>}</div></div><PaymentChip cod={order.cod.enabled}/></div>
+    <div className="ps-order-head ps-current-head"><div><p className="ps-eyebrow">CURRENT ORDER · {total} REMAINING</p><h2>{order.name}</h2><div className="ps-customer-identity"><span>CUSTOMER NAME</span><strong>{order.customerName||order.recipient||"Name unavailable — check order"}</strong>{order.recipient&&order.customerName&&order.recipient!==order.customerName&&<small>Shipping recipient: {order.recipient}</small>}</div><div className="ps-meta"><CountryName country={order.country}/><span className="ps-carrier">{order.carrier||"No courier"}</span>{order.test&&<span className="ps-chip ps-chip-cod">TEST</span>}</div></div><PaymentChip cod={order.cod.enabled}/></div>
     {order.tags?.length>0&&<div className="ps-tags" aria-label="Order tags"><strong>Order tags</strong><div>{order.tags.map(tag=><span className="ps-tag" key={tag}>{tag}</span>)}</div></div>}
-    {note&&<section className={"ps-note "+(noteConfirmed?"ps-note-confirmed":"")} aria-label="Order notes"><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?"Order notes · Confirmed":"Order notes · Action required"}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy} onClick={()=>{setAcknowledgedNote(noteConfirmed?null:note);input.current?.focus();}}>{noteConfirmed?"✓ Notes read & followed":"Confirm notes read & followed"}</button></section>}
     {warning&&<p role="alert" className="ps-feedback ps-error">{warning}</p>}
-    <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">PACKING PROGRESS</p><strong>Products verified</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label="Products verified"/><small>{productsComplete?"All required products scanned":(required-verified)+" item(s) left to scan"}</small></div>
-    <div className="ps-scan-card"><div className="ps-scan-title"><div className="ps-scan-icon"><PsIcon name="scan" size={24}/></div><div><h3>Scan a product</h3><p>Use your barcode scanner or enter a code.</p></div></div><form onSubmit={scan} className="ps-scanner">
-      <label className="ps-field">Product barcode<input ref={input} value={raw} onChange={e=>setRaw(e.target.value)} disabled={busy||!employee||!!warning||!!notice?.error} autoComplete="off" placeholder="Scan barcode and press Enter"/></label>
-      <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||!raw.trim()}>Verify <PsIcon name="arrow" size={17}/></button>
-    </form>
-    {notice&&<div role={notice.error?"alert":"status"} className={"ps-feedback "+(notice.error?"ps-error":"ps-success")}>{notice.text}{notice.error&&<div className="ps-error-recovery"><p>Remove the incorrect or extra item before continuing.</p><button type="button" className="ps-secondary" onClick={()=>{setNotice(null);setTimeout(()=>input.current?.focus(),0);}}>Item removed — Continue scanning</button></div>}</div>}
+    <div className="ps-mini-steps" aria-label="Current order checklist">
+      {[["products","Scan products",productsComplete],["notes","Order notes",noteConfirmed],["samples","Free samples",samplesConfirmed],["wishes","Wishes card",wishesConfirmed],["shipping","Print label",false]].filter(([id])=>id!=="notes"||note).filter(([id])=>id!=="samples"||samples).map(([id,label,done])=><div key={id} className={done?"done":stage===id?"active":"waiting"} aria-current={stage===id?"step":undefined}><span>{done?<PsIcon name="check" size={14}/>:stage===id?<PsIcon name="arrow" size={14}/>:"○"}</span>{label}</div>)}
     </div>
+    {note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note "+(noteConfirmed?"ps-note-confirmed":"")} aria-label="Order notes"><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?"Order notes · Confirmed":"Order notes · Read before packing"}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy} onClick={()=>{setAcknowledgedNote(noteConfirmed?null:note);if(stage==="products")input.current?.focus();}}>{noteConfirmed?"✓ Notes read & followed":"Confirm notes read & followed"}</button></section>}
+    <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">PRODUCT CHECK</p><strong>{productsComplete?"All products verified":"Scan one product at a time"}</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label="Products verified"/><small>{productsComplete?"Product check complete":(required-verified)+" item(s) left to scan"}</small></div>
     <div className="ps-section-heading"><h3>Items to pack</h3><span>{lines.length} product lines</span></div>
-    <div className="ps-items">{lines.map(line=><div key={line.id} className={"ps-item "+((counts[line.id]||0)===line.quantity?"ps-verified":"")}>
-      {line.image?<img src={line.image} alt="" width="68" height="68"/>:<div className="ps-placeholder" aria-hidden="true">—</div>}
-      <div className="ps-product"><strong>{line.title}</strong><span>{line.variantTitle||"Default variant"}</span>{!line.codes.length&&<small className="ps-error-text">Missing barcode in Shopify</small>}</div>
-      <div className="ps-item-status"><strong className="ps-count">{counts[line.id]||0}<span>/{line.quantity}</span></strong><small>{(counts[line.id]||0)===line.quantity?"✓ Verified":"To scan"}</small></div>
-    </div>)}
-    {samples>0&&<div className={"ps-item ps-gift "+(samplesConfirmed?"ps-verified":"")}><div className="ps-placeholder ps-gift-icon" aria-hidden="true"><PsIcon name="gift" size={30}/></div><div className="ps-product"><strong>Complimentary samples</strong><span>Add {samples} free fragrance samples · no barcode required</span><button type="button" className="ps-secondary" aria-pressed={samplesConfirmed} disabled={!employee||!!warning} onClick={()=>{setConfirmedSamples(samplesConfirmed?0:samples);input.current?.focus();}}>{samplesConfirmed?"✓ Samples added":"Confirm samples added"}</button></div><div className="ps-item-status"><strong className="ps-count">{samplesConfirmed?samples:0}<span>/{samples}</span></strong><small>{samplesConfirmed?"✓ Added":"Manual check"}</small></div></div>}
-    </div>
-    {complete?<p className="ps-feedback ps-success" role="status">All packing checks completed.</p>:productsComplete&&<p className="ps-feedback" role="status">Products verified. Complete remaining manual checks before shipping.</p>}
+    <div className="ps-items ps-guided-items">{lines.map((line,i)=>{
+      const count=counts[line.id]||0;
+      const done=count===line.quantity;
+      const active=activeLine?.id===line.id;
+      return <div key={line.id} className={"ps-item ps-guided-item "+(done?"ps-verified":active?"ps-active-item":"ps-waiting-item")} aria-current={active?"step":undefined}>
+        <div className="ps-guided-row">
+          {line.image?<img src={line.image} alt="" width="68" height="68"/>:<div className="ps-placeholder" aria-hidden="true"><PsIcon name="box" size={28}/></div>}
+          <div className="ps-product"><small className="ps-line-kicker">{active?"SCAN THIS ITEM NOW":done?"VERIFIED":"UP NEXT · "+(i+1)}</small><strong>{line.title}</strong><span>{line.variantTitle||"Default variant"}</span>{!line.codes.length&&<small className="ps-error-text">Missing barcode in Shopify</small>}</div>
+          <div className="ps-item-status"><strong className="ps-count">{count}<span>/{line.quantity}</span></strong><small>{done?"✓ Verified":active?"Scan "+(count+1)+" of "+line.quantity:"Waiting"}</small></div>
+        </div>
+        {active&&<div className="ps-guided-scan">
+          <div className="ps-inline-icon ps-scan-wait"><PsIcon name="scan" size={21}/><strong>{notice?.error?"Remove incorrect item":"Waiting for barcode"}</strong>{!notice?.error&&<span className="ps-live-dot" aria-hidden="true"/>}</div>
+          <form onSubmit={scan} className="ps-scanner">
+            <label className="ps-field">Barcode · {line.title} {line.variantTitle||""}<input ref={input} value={raw} onChange={e=>setRaw(e.target.value)} disabled={busy||!employee||!!warning||!!notice?.error} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" placeholder="Ready to scan…"/></label>
+            <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||!raw.trim()}>Verify <PsIcon name="arrow" size={17}/></button>
+          </form>
+          <small>Scan with your scanner. Enter confirms automatically and advances after the required quantity.</small>
+          {notice?.error&&<div role="alert" className="ps-feedback ps-error">{notice.text}<div className="ps-error-recovery"><p>Remove the incorrect or extra item before continuing.</p><button type="button" className="ps-secondary" onClick={()=>setNotice(null)}>Item removed — Continue scanning</button></div></div>}
+        </div>}
+      </div>;
+    })}</div>
+    {notice&&!notice.error&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{notice.text}</p>}
+    {samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label="Complimentary samples"><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?"COMPLETED":stage==="samples"?"NEXT ACTION":"AFTER PRODUCT CHECK"}</p><h3>Add {samples} free fragrance samples</h3><p>No barcode required.</p></div></div><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?"✓ Samples added":"Confirm samples added"}</button></section>}
+    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label="Handwritten wishes card">
+      <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{wishesConfirmed?"COMPLETED":stage==="wishes"?"NEXT ACTION":"REQUIRED FOR EVERY ORDER"}</p><h3>Write the wishes card</h3><p>Write the personal message and place the card inside the parcel.</p></div></div>
+      <div className="ps-wishes-name"><small>NAME TO WRITE</small><strong>{order.customerName||order.recipient||"Check customer name in Shopify"}</strong>{order.recipient&&order.customerName&&order.recipient!==order.customerName&&<small>Shipping recipient: {order.recipient} · follow order notes if this is a gift.</small>}</div>
+      <button type="button" className={wishesConfirmed?"ps-secondary":""} aria-pressed={wishesConfirmed} disabled={busy||!!warning||(!wishesConfirmed&&stage!=="wishes")} onClick={()=>setWishesConfirmed(!wishesConfirmed)}>{wishesConfirmed?"✓ Wishes card written & added":"Confirm wishes card written & added"}</button>
+    </section>
+    {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/> All packing checks completed. Ready to close the parcel.</p>}
     <details className="ps-options">
       <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>Shipping settings</strong><small>{shipping.carrier||"Choose courier"} · {shipping.pickupDate} · {codEnabled?"COD €"+shipping.amount:"No COD"} · {shipping.pieces} parcel(s)</small></span><span className="ps-option-edit">Edit</span></summary>
       <div className="ps-option-grid">
@@ -163,9 +192,9 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       </div>
       <div className="ps-option-footer"><small>Overrides apply only to this order.</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>Restore defaults</button></div>
     </details>
-    <div className="ps-actionbar ps-packing-actions"><div className="ps-action-copy"><strong>{complete?"Packing checks complete":"Finish packing checks"}</strong><small>{!productsComplete?"Scan all products":!noteConfirmed?"Confirm order notes":!samplesConfirmed?"Confirm free samples":notice?.error?"Remove the incorrect item":!validShipping?"Review shipping settings":"Ready to issue the shipping label"}</small></div><button className="ps-primary" type="button" disabled={busy||!employee||!!warning||!complete||!validShipping} onClick={submitPacking}><PsIcon name="print"/>{busy?"Preparing shipment…":"Complete & print label"}</button></div>
-    <div className="ps-minor-actions"><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setCounts({});setScans([]);setConfirmedSamples(0);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/> Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order <PsIcon name="skip" size={17}/></button></div>
-    {skipOpen&&<section className="ps-skip" aria-label="Skip order"><strong>Skip {order.name}?</strong><p>This order stays in the unfulfilled queue. No voucher will be created.</p>{(verified>0||confirmedSamples>0)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}<div className="ps-actions"><button type="button" disabled={busy} onClick={onSkip}>Confirm skip &amp; continue</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(false)}>Cancel</button></div></section>}
+    <div ref={stage==="shipping"?nextAction:undefined} tabIndex={-1} className="ps-actionbar ps-packing-actions"><div className="ps-action-copy"><strong>{complete?"Packing checks complete":"Finish packing checks"}</strong><small>{!productsComplete?"Scan all products":!noteConfirmed?"Confirm order notes":!samplesConfirmed?"Confirm free samples":!wishesConfirmed?"Write and add the wishes card":notice?.error?"Remove the incorrect item":!validShipping?"Review shipping settings":"Ready to issue the shipping label"}</small></div><button className="ps-primary" type="button" disabled={busy||!employee||!!warning||!complete||!validShipping} onClick={submitPacking}><PsIcon name="print"/>{busy?"Preparing shipment…":"Complete & print label"}</button></div>
+    <div className="ps-minor-actions"><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setCounts({});setScans([]);setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/> Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setSkipOpen(v=>!v)} aria-expanded={skipOpen}>Skip order <PsIcon name="skip" size={17}/></button></div>
+    {skipOpen&&<section className="ps-skip" aria-label="Skip order"><strong>Skip {order.name}?</strong><p>This order stays in the unfulfilled queue. No voucher will be created.</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}<div className="ps-actions"><button type="button" disabled={busy} onClick={onSkip}>Confirm skip &amp; continue</button><button type="button" className="ps-secondary" onClick={()=>setSkipOpen(false)}>Cancel</button></div></section>}
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
   </section>;
 }

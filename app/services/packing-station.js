@@ -63,3 +63,26 @@ export function scanLabel(expected, verified, raw) {
 export function giftSampleCount(lines) {
   return lines.some(line => line.quantity > 0 && ["EAU DE PARFUM","EXTRAIT DE PARFUM"].includes(String(line.productType || "").trim().toUpperCase()) && /^(50|100)\s*ml$/i.test(String(line.variantTitle || "").trim())) ? 2 : 0;
 }
+
+// Guide the operator through one variant at a time; retain the full-order
+// duplicate-barcode and quantity checks from scanProduct.
+export function nextPackingLine(lines, counts) {
+  return lines.find(line => (counts[line.id] || 0) < line.quantity) || null;
+}
+
+export function scanGuidedProduct(lines, counts, raw) {
+  const active = nextPackingLine(lines, counts);
+  if (!active) return {error:"All products are already verified."};
+  const result = scanProduct(lines, counts, raw);
+  if (result.error) return result;
+  if (result.id !== active.id) return {error:"This is another item in the order. Scan the highlighted product first."};
+  return result;
+}
+
+export function packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed}) {
+  if (!productsComplete) return "products";
+  if (!noteConfirmed) return "notes";
+  if (!samplesConfirmed) return "samples";
+  if (!wishesConfirmed) return "wishes";
+  return "shipping";
+}
