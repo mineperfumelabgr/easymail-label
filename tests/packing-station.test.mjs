@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines} from "../app/services/packing-station.js";
+import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines,nextPackingLine,scanGuidedProduct,packingChecklist} from "../app/services/packing-station.js";
 
 const items=[
   {id:"50",codes:["00123"],quantity:2,variantTitle:"50ml",productType:"EAU DE PARFUM"},
@@ -48,4 +48,29 @@ test("rejects held, pickup and incomplete fulfillment groups",()=>{
   assert.throws(()=>remainingLines(order([group([line("l1",1)],{status:"ON_HOLD"})])),/Review fulfillment/);
   assert.throws(()=>remainingLines(order([group([line("l1",1)],{deliveryMethod:{methodType:"PICK_UP"}})])),/Review fulfillment/);
   assert.throws(()=>remainingLines(order([group([line("l1",1)],{lineItems:{pageInfo:{hasNextPage:true},nodes:[line("l1",1)]}})])),/Review fulfillment/);
+});
+
+test("guided scan accepts only the current variant and advances after the full quantity",()=>{
+  assert.equal(nextPackingLine(items,{}).id,"50");
+  assert.ok(scanGuidedProduct(items,{},"00456").error);
+  const a=scanGuidedProduct(items,{},"00123");
+  assert.equal(nextPackingLine(items,a.counts).id,"50");
+  const b=scanGuidedProduct(items,a.counts,"00123");
+  assert.equal(nextPackingLine(items,b.counts).id,"100");
+  const c=scanGuidedProduct(items,b.counts,"00456");
+  assert.equal(nextPackingLine(items,c.counts),null);
+  assert.equal(allVerified(items,c.counts),true);
+  assert.ok(scanGuidedProduct(items,c.counts,"00456").error);
+});
+test("guided scan preserves exact barcode and ambiguity checks",()=>{
+  assert.ok(scanGuidedProduct(items,{},"123").error);
+  assert.ok(scanGuidedProduct([...items,{id:"other",codes:["00123"],quantity:1}],{},"00123").error);
+});
+test("packing checklist requires wishes after products, notes and samples",()=>{
+  const ready={productsComplete:true,noteConfirmed:true,samplesConfirmed:true,wishesConfirmed:true};
+  assert.equal(packingChecklist({...ready,productsComplete:false}),"products");
+  assert.equal(packingChecklist({...ready,noteConfirmed:false}),"notes");
+  assert.equal(packingChecklist({...ready,samplesConfirmed:false}),"samples");
+  assert.equal(packingChecklist({...ready,wishesConfirmed:false}),"wishes");
+  assert.equal(packingChecklist(ready),"shipping");
 });
