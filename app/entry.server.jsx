@@ -13,7 +13,12 @@ export default async function handleRequest(
   responseHeaders,
   reactRouterContext,
 ) {
-  addDocumentResponseHeaders(request, responseHeaders);
+  if(new URL(request.url).pathname==="/packing"){
+    responseHeaders.set("Cache-Control","no-store, private");
+    responseHeaders.set("Content-Security-Policy","frame-ancestors 'none'");
+    responseHeaders.set("Referrer-Policy","no-referrer");
+    responseHeaders.set("X-Robots-Tag","noindex, nofollow");
+  }else addDocumentResponseHeaders(request, responseHeaders);
   const userAgent = request.headers.get("user-agent");
   const callbackName = isbot(userAgent ?? "") ? "onAllReady" : "onShellReady";
 
