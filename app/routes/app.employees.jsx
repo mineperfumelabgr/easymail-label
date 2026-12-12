@@ -1,5 +1,6 @@
 import {
   Form,
+  data,
   redirect,
   useActionData,
   useLoaderData,
@@ -45,7 +46,7 @@ export async function action({ request }) {
     if(intent==="packingPin"){
       const pin=String(form.get("pin")||"");
       try{await setEmployeePin(session.shop,employeeId,pin);}catch(e){if(e.code==="P2002")return {error:"PIN già utilizzato da un altro dipendente."};return {error:e.message};}
-      return {success:"PIN salvato. Il dipendente può accedere dalla postazione autorizzata."};
+      return {success:"PIN salvato. Il dipendente può accedere dalla postazione autorizzata.",revision:Date.now()};
     }
     if(intent==="packingDisable"){
       await disableEmployeePacking(session.shop,employeeId);return {success:"Accesso Packing Station disabilitato."};
@@ -54,7 +55,7 @@ export async function action({ request }) {
       const name=cleanName(form.get("deviceName"));
       if(!name||name.length>100)return {error:"Inserisci un nome per il tablet (max 100 caratteri)."};
       const pair=await createPairing(session.shop,name);
-      return {pairCode:pair.code,success:"Codice valido per 15 minuti e utilizzabile una sola volta."};
+      return data({pairCode:pair.code,success:"Codice valido per 15 minuti e utilizzabile una sola volta."},{headers:{"Cache-Control":"no-store, private"}});
     }
     if(intent==="packingRevoke"){
       await revokePackingDevice(session.shop,String(form.get("deviceId")||""));return {success:"Tablet scollegato."};
@@ -247,7 +248,7 @@ export default function EmployeesPage() {
         <div style={{display:"grid",gap:12,marginTop:16}}>
           {employees.map(employee=><div key={employee.id} style={{padding:14,border:"1px solid #d5dde5",borderRadius:10,display:"grid",gap:10}}>
             <div style={{display:"flex",justifyContent:"space-between",gap:12}}><strong>{employee.name}</strong><span style={{color:employee.packingEnabled?"#17683b":"#596777",fontSize:13}}>{employee.packingEnabled?"Accesso attivo":"Accesso non attivo"}</span></div>
-            <Form method="post" style={{display:"flex",gap:8,flexWrap:"wrap"}} key={employee.id+":"+String(actionData?.success||"")}>
+            <Form method="post" style={{display:"flex",gap:8,flexWrap:"wrap"}} key={employee.id+":"+String(actionData?.revision||"")}>
               <input type="hidden" name="intent" value="packingPin"/><input type="hidden" name="employeeId" value={employee.id}/>
               <input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} autoComplete="new-password" placeholder="4 cifre" required aria-label={"Nuovo PIN "+employee.name} style={{...inputStyle,width:120}}/>
               <button type="submit" disabled={busy} style={buttonStyle}>{employee.packingEnabled?"Cambia PIN":"Imposta PIN"}</button>
