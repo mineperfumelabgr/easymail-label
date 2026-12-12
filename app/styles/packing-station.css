@@ -330,3 +330,18 @@
 
 /* Final packing action is intentionally in normal document flow. */
 .packing-station .ps-actionbar.ps-packing-actions{position:static;bottom:auto;z-index:auto;box-shadow:none}
+
+/* One sticky stack: order identity followed by an optional, dismissible note. */
+.packing-station .ps-sticky-order{padding:0;background:transparent;border:0;gap:4px;box-shadow:none}
+.packing-station .ps-order-strip{display:grid;gap:8px;padding:12px 15px;background:#172536;color:#fff;border:1px solid #31465f;border-radius:12px;box-shadow:0 3px 10px #17253635;min-width:0}
+.packing-station .ps-sticky-note{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid #d5ab61;border-radius:9px;background:#fff0d4;color:#70450a;box-shadow:0 2px 6px #17253618}
+.packing-station .ps-sticky-note>svg{margin-top:5px;flex-shrink:0}
+.packing-station .ps-sticky-note-content{flex:1;min-width:0}
+.packing-station .ps-sticky-note-content strong{font-size:11px;letter-spacing:.07em;color:#70450a}
+.packing-station .ps-sticky-note-content p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35;font-size:15px;max-height:22vh;overflow:auto;overscroll-behavior:contain}
+.packing-station .ps-note-dismiss{display:grid;place-items:center;min-height:44px;min-width:44px;padding:0;border:1px solid #dfbe82;border-radius:8px;background:#f8dfaf;color:#70450a;font-size:27px;font-weight:600;line-height:1;flex-shrink:0}
+.packing-station .ps-note-dismiss:not(:disabled):hover{background:#efd099;color:#70450a}
+.packing-station .ps-note-reopen{justify-self:end;min-height:36px;padding:5px 12px;border:1px solid #dfbe82;border-radius:8px;background:#fff0d4;color:#70450a;font-size:12px}
+.packing-station .ps-note-reopen:not(:disabled):hover{background:#f8dfaf;color:#70450a}
+@media(max-width:720px){.packing-station .ps-sticky-order{padding:0;gap:4px}.packing-station .ps-order-strip{padding:9px 10px;gap:6px;border-radius:9px}.packing-station .ps-sticky-note{padding:8px 10px;gap:8px}.packing-station .ps-sticky-note-content p{font-size:14px}}
+@media(pointer:coarse){.packing-station .ps-note-reopen{min-height:44px}.packing-station .ps-note-dismiss{min-height:44px}}
