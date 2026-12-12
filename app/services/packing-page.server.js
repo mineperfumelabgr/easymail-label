@@ -23,15 +23,20 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   const pending=current&&current.state!=="queued"?current:null;
   const today=packingToday();
   let selected=null,lines=[],warning="";
-  if(current&&!pending){
+  if(current){
     selected={id:current.orderId,name:current.orderName,carrier:current.carrier,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
     try{
       const summary=await packingOrderSummary(admin,current.orderId);
       if(!summary||!summary.shippingAddress)throw new Error("Order or shipping address no longer available.");
       Object.assign(selected,{country:summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress.name,customerName:summary.customer?.displayName||summary.shippingAddress.name||"",cod:orderCod(summary),financialStatus:summary.displayFinancialStatus,test:summary.test,note:summary.note||"",tags:summary.tags||[]});
-      const order=await packingOrder(admin,current.orderId);
-      selected.note=order.note||"";selected.tags=order.tags||[];
-      lines=await packingLines(admin,order);
+      if(!pending){
+        const order=await packingOrder(admin,current.orderId);
+        selected.note=order.note||"";selected.tags=order.tags||[];
+        lines=await packingLines(admin,order);
+      }else{
+        const shipment=await db.courierShipment.findFirst({where:{shop,OR:[{orderId:current.orderId},{sourceOrderId:current.orderId}],carrier:current.carrier,status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"},select:{codAmount:true,voucher:true}});
+        if(shipment?.voucher&&shipment.codAmount!=null)selected.cod={...selected.cod,enabled:Number(shipment.codAmount)>0,amount:Number(shipment.codAmount)};
+      }
     }catch(e){warning=e.message;}
   }
   return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
