@@ -123,10 +123,19 @@ export async function packingAction(admin,shop,f){
     return {skipped:true};
   }
   if(intent==="releaseBatch"){
-    const current=await first();
-    if(current&&current.state!=="queued")throw new Error("Resolve the current shipping label before releasing the batch.");
-    await db.packingStationPending.deleteMany({where:{shop,employeeId,state:"queued"}});
-    return {released:true};
+    const expected=String(f.get("expectedBatchId")||"");
+    const result=await db.$transaction(async tx=>{
+      const current=await tx.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+      if(!current)return {released:true,releasedCount:0};
+      if(expected&&current.id!==expected)throw new Error("Your assigned batch changed. Refresh and confirm release again.");
+      if(current.state!=="queued")throw new Error("Resolve the current shipping label before releasing the batch.");
+      const blocked=await tx.packingStationPending.count({where:{shop,employeeId,state:{not:"queued"}}});
+      if(blocked)throw new Error("Resolve pending shipments before releasing orders.");
+      const removed=await tx.packingStationPending.deleteMany({where:{shop,employeeId,state:"queued"}});
+      return {released:true,releasedCount:removed.count};
+    },{isolationLevel:"Serializable"});
+    console.info("PACKING_RELEASE_BATCH",{shop,employeeId,releasedCount:result.releasedCount});
+    return result;
   }
   if(intent==="complete"){
     const id=String(f.get("orderId")||"");
