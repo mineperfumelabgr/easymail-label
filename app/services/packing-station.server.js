@@ -13,7 +13,7 @@ import {PDFDocument} from "pdf-lib";
 export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 
 export async function packingOrder(admin,id){
-  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}`,{id});
+  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}}`,{id});
   const order=data.order;
   if(!order||order.cancelledAt||isPosOrder(order)||isStorePickup(order))throw new Error("Cancelled, pickup or unavailable order.");
   return order;
