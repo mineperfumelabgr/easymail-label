@@ -23,3 +23,6 @@ body:has(.pw-login){margin:0;background:#172536}
 body:has(.ps-standalone){margin:0;background:#edf1f5}
 .packing-station.ps-standalone{min-height:100dvh;border-radius:0;padding-bottom:calc(40px + env(safe-area-inset-bottom,0px))}
 .packing-station.ps-standalone .ps-actionbar{bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+
+.pw-brand img{display:block;width:clamp(128px,38vw,204px);height:auto;margin:0 auto 15px;object-fit:contain}
+.pw-brand span{margin-top:0}

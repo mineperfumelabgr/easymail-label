@@ -7,7 +7,7 @@ import {deviceFor,packingIdentity,packingAdmin,redeemPairing,loginPacking,lockPa
 import "../styles/packing-web.css";
 
 export const meta=()=>[{title:"MINE · Packing Station"},{name:"theme-color",content:"#172536"},{name:"apple-mobile-web-app-capable",content:"yes"},{name:"robots",content:"noindex,nofollow"}];
-export const links=()=>[{rel:"manifest",href:"/packing.webmanifest"},{rel:"icon",href:"/packing-icon?size=192"},{rel:"apple-touch-icon",href:"/packing-icon?size=192"}];
+export const links=()=>[{rel:"manifest",href:"/packing.webmanifest?v=2"},{rel:"icon",href:"/packing-icon?size=192&v=2"},{rel:"apple-touch-icon",href:"/packing-icon?size=192&v=2"}];
 export const headers=()=>({...noStoreHeaders(),"Content-Security-Policy":"frame-ancestors 'none'"});
 export async function loader({request}){
   const device=await deviceFor(request);
@@ -66,7 +66,7 @@ function LoginScreen({mode,deviceName}){
     if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
   }
   return <main className="pw-login"><div className="pw-card">
-    <div className="pw-brand">MINE<span>PACKING STATION</span></div>
+    <div className="pw-brand"><img src="/packing-logo?v=2" width={420} height={209} alt="MINE Perfume Lab"/><span>PACKING STATION</span></div>
     {mode==="pair"?<>
       <h1>Authorize this tablet</h1><p>Open Courier App → Dipendenti on Shopify and create a pairing code for this device.</p>
       <Form method="post" className="pw-pair"><input type="hidden" name="intent" value="pair"/><label>One-time pairing code<input name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={30} placeholder="XXXXX-XXXXX-XXXXX-XXXXX"/></label><button disabled={busy}>{busy?"Connecting…":"Authorize tablet"}</button></Form>
