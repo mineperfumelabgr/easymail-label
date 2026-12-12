@@ -327,3 +327,6 @@
  .packing-station .ps-sticky-name{font-size:16px}
  .packing-station .ps-sticky-details{max-height:66px}
 }
+
+/* Final packing action is intentionally in normal document flow. */
+.packing-station .ps-actionbar.ps-packing-actions{position:static;bottom:auto;z-index:auto;box-shadow:none}
