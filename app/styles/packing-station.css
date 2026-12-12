@@ -262,3 +262,49 @@
  .packing-station .ps-guided-scan .ps-scanner button{min-height:40px;width:100%}
  .packing-station .ps-manual-step{padding:11px}
 }
+
+/* Tablet-first controls: generous hit targets, no pointer-only number spinners. */
+.packing-station .ps-chip-paid{color:#17683b;background:#e5f4e9;border:1px solid #9cc8aa}
+.packing-station .ps-chip-paid,.packing-station .ps-chip-cod{font-size:13px;font-weight:800;min-height:32px;padding:6px 12px}
+.packing-station .ps-touch-expand{display:grid;place-items:center;min-width:48px;height:48px;border-radius:12px;background:#dce7f5;color:#174d94;font-size:28px;font-weight:500;line-height:1;flex-shrink:0}
+.packing-station .ps-touch-expand::before{content:"+"}
+.packing-station .ps-options[open] .ps-touch-expand::before{content:"−"}
+.packing-station .ps-options summary{min-height:54px}
+.packing-station .ps-touch-stepper{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;align-items:stretch;min-height:52px;background:#e4ebf3;border:1px solid #becbdb;border-radius:12px;overflow:hidden}
+.packing-station .ps-touch-stepper button.ps-secondary{min-width:52px;min-height:52px;padding:0;border:0;border-radius:0;background:#e4ebf3;color:#174d94;font-size:27px;font-weight:500;touch-action:manipulation}
+.packing-station .ps-touch-stepper button.ps-secondary:disabled{color:#8796a8;background:#e9edf2}
+.packing-station .ps-touch-stepper input{border:0;border-left:1px solid #c9d4e3;border-right:1px solid #c9d4e3;border-radius:0;text-align:center;padding:5px;font-size:20px;font-weight:750;min-width:0;font-variant-numeric:tabular-nums}
+.packing-station .ps-cod-choice{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0;display:grid;gap:7px}
+.packing-station .ps-cod-choice legend{color:var(--ps-muted);font-size:12px;font-weight:700;margin-bottom:6px}
+.packing-station .ps-segmented{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;border-radius:12px;background:#dfe7f0;padding:5px}
+.packing-station .ps-segmented button.ps-secondary{border:1px solid transparent;background:transparent;color:#455972;min-height:48px;padding:7px;line-height:1.15;font-size:13px;border-radius:8px;touch-action:manipulation}
+.packing-station .ps-segmented button.ps-secondary[aria-pressed=true]{background:#fff;border-color:#aabed8;color:#174d94;box-shadow:0 1px 3px #17253618}
+.packing-station .ps-segmented button.ps-secondary:disabled{color:#8390a0}
+.packing-station .ps-note-intro{border:2px solid #b77c18;background:#fff0d4;padding:17px;gap:13px}
+.packing-station .ps-note-intro p,.packing-station .ps-note-final p{font-size:17px;line-height:1.5}
+.packing-station .ps-note-intro button,.packing-station .ps-note-final button{justify-self:stretch;min-height:52px}
+.packing-station .ps-note-banner{background:#fff4df;color:#754b11;border:1px solid #e4c28a;border-radius:10px;padding:12px;font-size:13px;font-weight:650}
+.packing-station .ps-note-active{border:2px solid #b77c18;box-shadow:0 3px 12px #9a64141a}
+.packing-station .ps-note-final button:disabled,.packing-station .ps-note-intro button:disabled{background:#e8e3d9;border-color:#d6cdbd;color:#716b60}
+@media(pointer:coarse){
+ .packing-station button,.packing-station button.ps-primary,.packing-station .ps-field select,.packing-station .ps-field input:not([type=checkbox]){min-height:50px}
+ .packing-station button{touch-action:manipulation}
+ .packing-station input[type=checkbox]{width:26px;height:26px;min-width:26px;min-height:26px}
+ .packing-station .ps-option-footer button,.packing-station .ps-minor-actions button{min-height:48px}
+ .packing-station .ps-options summary{padding:4px 0}
+ .packing-station .ps-select-order:hover:not(.ps-selected){background:#fff;border-color:#cdd7e3}
+}
+@media(max-width:720px){
+ .packing-station .ps-option-grid{grid-template-columns:1fr}
+ .packing-station .ps-cod-choice{grid-column:1/-1}
+ .packing-station .ps-touch-stepper{grid-template-columns:56px minmax(0,1fr) 56px}
+ .packing-station .ps-note-intro{padding:13px}
+}
+
+.packing-station .ps-note-reference{display:block}
+.packing-station .ps-note-reference summary{list-style:none;cursor:pointer;min-height:44px}
+.packing-station .ps-note-reference summary::-webkit-details-marker{display:none}
+.packing-station .ps-note-reference summary>span:nth-child(2){flex:1}
+.packing-station .ps-note-reference .ps-touch-expand{background:#f7e3bb;color:#754b11;min-width:44px;height:44px}
+.packing-station .ps-note-reference[open] .ps-touch-expand::before{content:"−"}
+.packing-station .ps-note-reference p{margin:8px 0 0;padding-top:10px;border-top:1px solid #e4c28a;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
