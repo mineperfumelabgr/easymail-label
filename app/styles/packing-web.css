@@ -19,3 +19,7 @@ body:has(.pw-login){margin:0;background:#172536}
 .pw-card .pw-error{background:#ffe5e3;color:#8d2525;padding:12px;border-radius:9px;font-weight:700}
 .packing-station .ps-lock{min-height:48px}
 @media(min-width:721px){.pw-card{width:min(100%,420px)}.pw-keypad button{min-height:84px}}
+
+body:has(.ps-standalone){margin:0;background:#edf1f5}
+.packing-station.ps-standalone{min-height:100dvh;border-radius:0;padding-bottom:calc(40px + env(safe-area-inset-bottom,0px))}
+.packing-station.ps-standalone .ps-actionbar{bottom:calc(12px + env(safe-area-inset-bottom,0px))}
