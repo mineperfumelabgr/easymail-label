@@ -148,6 +148,7 @@ export async function packingAction(admin,shop,f){
     verifyScans(lines,scans);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
     if(Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
+    if(f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
     const claimed=await db.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier}});
     if(!claimed.count)throw new Error("Order already being processed. Reload.");
     pending.carrier=carrier;
