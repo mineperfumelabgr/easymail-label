@@ -236,7 +236,7 @@ export default function PackingStation({standalone=false}){
     setReleaseOpen(false);
     fetcher.submit({intent:"releaseBatch",employee:employee.id},{method:"post"});
   }
-  return <main className="packing-station">
+  return <main className={"packing-station "+(standalone?"ps-standalone":"")}>
     <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">MINE · COURIER APP</p><h1>Packing Station</h1><p>One order. One package. One verified label.</p></div>{standalone?<fetcher.Form method="post" onSubmit={e=>{if(own.length&&!window.confirm("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated."))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>Lock station</button></fetcher.Form>:<Link className="ps-back" to="/app">← Prepare Orders</Link>}</header>
     <Steps stage={pending?2:own.length?1:0}/>
     <div className="ps-operator"><div className="ps-operator-icon"><PsIcon name="user" size={23}/></div>
