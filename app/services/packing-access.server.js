@@ -70,8 +70,17 @@ export async function loginPacking(request,device,pin){
   const employee=await db.employee.findFirst({where:{shop:device.shop,packingEnabled:true,packingPinKey:pinKey(device.shop,pin)},select:{id:true,packingPinHash:true}});
   if(!employee||!verifyPinHash(device.shop,pin,employee.packingPinHash))return {error:"Incorrect PIN."};
   const token=randomToken();
-  const saved=await db.packingDevice.updateMany({where:{id:device.id,revokedAt:null},data:{employeeId:employee.id,sessionHash:digest(token),sessionExpires:new Date(Date.now()+12*60*60*1000),lastSeenAt:now}});
-  if(!saved.count)return {error:"Device access has been revoked."};
+  try{
+    const saved=await db.$transaction(async tx=>{
+      const current=await tx.employee.findFirst({where:{shop:device.shop,id:employee.id,packingEnabled:true,packingPinHash:employee.packingPinHash},select:{id:true}});
+      if(!current)return false;
+      // One active session per employee, while allowing different operators at separate stations.
+      await tx.packingDevice.updateMany({where:{shop:device.shop,employeeId:employee.id,id:{not:device.id}},data:{employeeId:null,sessionHash:null,sessionExpires:null}});
+      const changed=await tx.packingDevice.updateMany({where:{id:device.id,revokedAt:null,tokenHash:device.tokenHash},data:{employeeId:employee.id,sessionHash:digest(token),sessionExpires:new Date(Date.now()+12*60*60*1000),lastSeenAt:now}});
+      return changed.count===1;
+    },{isolationLevel:"Serializable"});
+    if(!saved)return {error:"Access changed. Please sign in again."};
+  }catch(e){if(e.code==="P2034")return {error:"Please try signing in again."};throw e;}
   const headers=new Headers(noStoreHeaders());headers.append("Set-Cookie",await sessionCookie.serialize(token));
   return {headers};
 }
