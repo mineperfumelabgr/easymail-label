@@ -1,0 +1,100 @@
+import {useEffect,useState} from "react";
+import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
+import PackingStation from "../components/PackingStation";
+import {loadPackingPage} from "../services/packing-page.server";
+import {packingAction} from "../services/packing-station.server";
+import {deviceFor,packingIdentity,packingAdmin,redeemPairing,loginPacking,lockPacking,checkOrigin,noStoreHeaders} from "../services/packing-access.server";
+import "../styles/packing-web.css";
+
+export const meta=()=>[{title:"MINE · Packing Station"},{name:"theme-color",content:"#172536"},{name:"apple-mobile-web-app-capable",content:"yes"},{name:"robots",content:"noindex,nofollow"}];
+export const links=()=>[{rel:"manifest",href:"/packing.webmanifest"},{rel:"icon",href:"/packing-icon?size=192"},{rel:"apple-touch-icon",href:"/packing-icon?size=192"}];
+export const headers=()=>({...noStoreHeaders(),"Content-Security-Policy":"frame-ancestors 'none'"});
+export async function loader({request}){
+  const device=await deviceFor(request);
+  if(!device)return data({mode:"pair"},{headers:noStoreHeaders()});
+  const identity=await packingIdentity(request,device);
+  if(!identity)return data({mode:"pin",deviceName:device.name},{headers:noStoreHeaders()});
+  try{
+    const admin=await packingAdmin(identity);
+    const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
+    return data({...page,mode:"active"},{headers:noStoreHeaders()});
+  }catch(e){
+    console.error("PACKING WEB LOADER",e?.message||"Unknown error");
+    return data({mode:"unavailable",deviceName:device.name},{headers:noStoreHeaders()});
+  }
+}
+export async function action({request}){
+  checkOrigin(request);
+  const form=await request.formData();
+  const intent=String(form.get("intent")||"");
+  const reply=(value,status=200)=>data(value,{status,headers:noStoreHeaders()});
+  const device=await deviceFor(request);
+  if(intent==="pair"){
+    if(device)return reply({error:"This station is already authorized."},400);
+    const headers=await redeemPairing(form.get("code"));
+    if(!headers)return reply({error:"Invalid or expired pairing code."},400);
+    return redirect("/packing",{headers});
+  }
+  if(intent==="login"){
+    const result=await loginPacking(request,device,String(form.get("pin")||""));
+    if(!result.headers)return reply({error:result.error},400);
+    return redirect("/packing",{headers:result.headers});
+  }
+  if(intent==="lock"){
+    return redirect("/packing",{headers:await lockPacking(request,device)});
+  }
+  const identity=await packingIdentity(request,device);
+  if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
+  if(!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
+  // Never trust an operator or shop supplied by a tablet.
+  form.set("employee",identity.employee.id);
+  try{
+    const admin=await packingAdmin(identity);
+    return reply(await packingAction(admin,identity.shop,form));
+  }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
+}
+function LoginScreen({mode,deviceName}){
+  const actionData=useActionData();
+  const navigation=useNavigation();
+  const submit=useSubmit();
+  const [pin,setPin]=useState("");
+  const busy=navigation.state!=="idle";
+  useEffect(()=>{if(actionData?.error)setPin("");},[actionData]);
+  function digit(value){
+    if(busy||pin.length===4)return;
+    const next=pin+value;setPin(next);
+    if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
+  }
+  return <main className="pw-login"><div className="pw-card">
+    <div className="pw-brand">MINE<span>PACKING STATION</span></div>
+    {mode==="pair"?<>
+      <h1>Authorize this tablet</h1><p>Open Courier App → Dipendenti on Shopify and create a pairing code for this device.</p>
+      <Form method="post" className="pw-pair"><input type="hidden" name="intent" value="pair"/><label>One-time pairing code<input name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={30} placeholder="XXXXX-XXXXX-XXXXX-XXXXX"/></label><button disabled={busy}>{busy?"Connecting…":"Authorize tablet"}</button></Form>
+    </>:mode==="pin"?<>
+      <p className="pw-device">✓ {deviceName} · Authorized</p>
+      <h1>Enter your PIN</h1><p>Use your personal four-digit PIN.</p>
+      <div className="pw-dots" aria-label={pin.length+" of 4 digits entered"}>{Array.from({length:4},(_,i)=><span key={i} className={i<pin.length?"filled":""}/>)}</div>
+      <div className="pw-keypad">{["1","2","3","4","5","6","7","8","9","clear","0","delete"].map(k=><button type="button" key={k} className={k.length>1?"pw-key-secondary":""} disabled={busy} aria-label={k==="delete"?"Delete last digit":k==="clear"?"Clear PIN":k} onClick={()=>k==="delete"?setPin(p=>p.slice(0,-1)):k==="clear"?setPin(""):digit(k)}>{k==="delete"?"⌫":k==="clear"?"Clear":k}</button>)}</div>
+      <p role="status">{busy?"Signing in…":"Sign in to your packing queue."}</p>
+    </>:<>
+      <h1>Connection unavailable</h1><p>Ask your administrator to open the Courier App in Shopify, then try again.</p><a className="pw-retry" href="/packing">Try again</a><Form method="post"><input type="hidden" name="intent" value="lock"/><button type="submit">Lock station</button></Form>
+    </>}
+    {actionData?.error&&<p role="alert" className="pw-error">{actionData.error}</p>}
+  </div></main>;
+}
+export default function PackingWeb(){
+  const page=useLoaderData();
+  const revalidator=useRevalidator();
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==="visible")revalidator.revalidate();};
+    const restored=event=>{if(event.persisted)refresh();};
+    document.addEventListener("visibilitychange",refresh);
+    window.addEventListener("pageshow",restored);
+    return ()=>{document.removeEventListener("visibilitychange",refresh);window.removeEventListener("pageshow",restored);};
+  },[revalidator.revalidate]);
+  useEffect(()=>{
+    // This service worker never caches orders, credentials or customer data.
+    if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
+  },[]);
+  return page.mode==="active"?<PackingStation key={page.employee.id} standalone/>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+}
