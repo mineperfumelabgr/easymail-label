@@ -1,7 +1,8 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useId } from "react";
 import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
 import { PrintDocuments } from "./PrintDocuments";
 import {OperationsNav} from "./PackingOperations";
+import {packagingGuideKey,packingGuides} from "../services/packing-guide";
 import { scanGuidedProduct, nextPackingLine, packingChecklist, allVerified, giftSampleCount, manualProduct, manualReasons, nextPickupDay } from "../services/packing-station";
 import "../styles/packing-station.css";
 
@@ -63,6 +64,35 @@ function CurrentOrderBar({order,pending,codOverride,total}){
   </section>
     {note&&!pending&&(noteHidden?<button type="button" className="ps-note-reopen" onClick={()=>toggleNote(false)}><PsIcon name="note" size={16}/> Show order notes</button>:<section className="ps-sticky-note" aria-label="Order notes"><PsIcon name="alert" size={20}/><div className="ps-sticky-note-content"><strong>ORDER NOTES</strong><p>{note}</p></div><button type="button" className="ps-note-dismiss" aria-label="Dismiss order notes banner" onClick={()=>toggleNote(true)}>×</button></section>)}
   </div>;
+}
+function ProductPackagingGuide({line,scannerRef}){
+  const [open,setOpen]=useState(false);
+  const panelId=useId();
+  const key=packagingGuideKey(line);
+  if(!key)return null;
+  const guide=packingGuides[key];
+  function toggle(){
+    setOpen(v=>!v);
+    // Keep barcode scanner ready; the guide never changes packing checks.
+    const target=scannerRef.current;
+    if(target&&!target.disabled)target.focus({preventScroll:true});
+  }
+  return <section className="ps-pack-guide" aria-label="Product packaging guide">
+    <button type="button" className="ps-secondary ps-pack-guide-toggle" aria-expanded={open} aria-controls={panelId} onClick={toggle}>
+      <span className="ps-pack-guide-info" aria-hidden="true">?</span>
+      <span className="ps-pack-guide-caption"><strong>Packaging guide</strong><small>{guide.title} · {guide.steps.length} steps</small></span>
+      <span className="ps-pack-guide-expand" aria-hidden="true">{open?"−":"+"}</span>
+    </button>
+    <div id={panelId} hidden={!open}>
+      {open&&<ol className="ps-pack-guide-list">
+        {guide.steps.map((step,i)=><li className="ps-pack-guide-step" key={step.id}>
+          <img src={step.image} width={128} height={160} alt={step.title} loading="lazy" decoding="async"/>
+          <div className="ps-pack-guide-copy"><small>STEP {i+1} OF {guide.steps.length}</small><strong>{step.title}</strong><p>{step.description}</p></div>
+        </li>)}
+      </ol>}
+      {open&&<div className="ps-pack-guide-footer"><small>Illustrations are a reference. Always use the selected fragrance and size.</small><button type="button" className="ps-secondary" onClick={toggle}>Close guide <span aria-hidden="true">×</span></button></div>}
+    </div>
+  </section>;
 }
 function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,onCodChange}){
   const [counts,setCounts]=useState({});
@@ -164,6 +194,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
             <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||manualOpen||!raw.trim()}>Verify <PsIcon name="arrow" size={17}/></button>
           </form>
           <small>Scan with your scanner. Enter confirms automatically and advances after the required quantity.</small>
+          <ProductPackagingGuide key={line.id} line={line} scannerRef={input}/>
           {!notice?.error&&<button type="button" className="ps-secondary ps-manual-trigger" disabled={busy||!!warning} onClick={()=>{setManualOpen(v=>!v);setManualReason("");}} aria-expanded={manualOpen}>Unable to scan barcode</button>}
           {manualOpen&&<div className="ps-exception"><strong>Verify one item manually</strong><small>Check the actual product and size: {line.title} · {line.variantTitle}. This exception is recorded.</small><fieldset><legend>Reason</legend>{Object.entries(manualReasons).map(([id,label])=><label key={id}><input type="radio" name="manual-reason" value={id} checked={manualReason===id} onChange={()=>setManualReason(id)}/>{label}</label>)}</fieldset><div className="ps-actions"><button type="button" disabled={busy||!manualReason} onClick={confirmManual}>Confirm 1 item manually</button><button type="button" className="ps-secondary" onClick={()=>{setManualOpen(false);setManualReason("");}}>Cancel</button></div></div>}
           {notice?.error&&<div role="alert" className="ps-feedback ps-error">{notice.text}<div className="ps-error-recovery"><p>Remove the incorrect or extra item before continuing.</p><button type="button" className="ps-secondary" onClick={()=>setNotice(null)}>Item removed — Continue scanning</button></div></div>}
