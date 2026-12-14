@@ -1,0 +1,138 @@
+import db from "../db.server";
+import {adminGraphql} from "./acs-create-label.server";
+import {dailyAcsLabels} from "./acs-daily.server";
+import {getAcsPickupLists,extractPickupLists,issueAcsPickupList,extractIssuePickupListResult,printAcsPickupList,extractPdfBytesFromAcsResponse} from "./acs.server";
+import {finalizeGenikiDay,validHandoverDate} from "./geniki-handover.server";
+import {isCourierTestShop} from "./geniki.server";
+import {packingToday,labelPdf} from "./packing-station.server";
+import {isPosOrder,isStorePickup,matchesFulfillmentScope} from "./order-display";
+import {nextPickupDay} from "./packing-station";
+
+const athensDay=date=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(date));
+const validDay=date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date+"T12:00:00Z"))&&new Date(date+"T12:00:00Z").toISOString().slice(0,10)===date;
+const dateRange=date=>{const noon=Date.parse(date+"T12:00:00Z");return {gte:new Date(noon-36*3600000),lt:new Date(noon+36*3600000)}};
+const active={voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}};
+const scope=shop=>({shop,environment:isCourierTestShop(shop)?"test":"live",AND:[{OR:[{orderSourceName:null},{orderSourceName:{not:"pos"}}]}]});
+const pieces=row=>Math.max(1,Number(row.pieces)||row.labels?.length||1);
+const stats=rows=>({orders:rows.length,parcels:rows.reduce((n,r)=>n+pieces(r),0)});
+const audit=(identity,action,details={},extra={})=>({shop:identity.shop,employeeId:identity.employee.id,employeeName:identity.employee.name,action,details,...extra});
+async function openChecks(shop,carrier,date,tx=db){
+  // A queued order has no voucher; an issuing/review/label order must be resolved.
+  // Geniki uses creation date, so conservatively block if any Geniki request is unresolved.
+  return tx.packingStationPending.findMany({where:{shop,carrier,state:{not:"queued"},...(carrier==="ACS"?{OR:[{pickupDate:date},{pickupDate:null}]}:{})},select:{orderName:true,state:true}});
+}
+export async function loadHandover(admin,shop,date){
+  if(!validDay(date))throw new Error("Choose a valid date.");
+  const today=packingToday(),sandbox=isCourierTestShop(shop),environment=sandbox?"test":"live";
+  const [storedAcs,genikiRows,manual,legacy,lists,genikiRecord,locks,acsBlocked,genikiBlocked,acsAudit,genikiAudit]=await Promise.all([
+    db.courierShipment.findMany({where:{...scope(shop),...active,carrier:"ACS",pickupDate:date},select:{voucher:true,pieces:true,labels:true,orderName:true}}),
+    db.courierShipment.findMany({where:{...scope(shop),...active,carrier:"Geniki",createdAt:dateRange(date)},select:{id:true,voucher:true,pieces:true,labels:true,orderName:true,createdAt:true,pickupDate:true}}),
+    sandbox?[]:db.acsManualShipment.findMany({where:{shop,pickupDate:date},select:{voucherNo:true,pieces:true}}),
+    sandbox?[]:dailyAcsLabels(admin,date),
+    sandbox?[]:getAcsPickupLists(date).then(extractPickupLists),
+    db.genikiDailyHandover.findUnique({where:{shop_date_environment:{shop,date,environment}}}),
+    db.packingHandoverLock.findMany({where:{shop,date}}),
+    openChecks(shop,"ACS",date),openChecks(shop,"Geniki",date),
+    db.packingAudit.findFirst({where:{shop,carrier:"ACS",pickupDate:date,action:"handover"},orderBy:{createdAt:"desc"},select:{employeeName:true,createdAt:true}}),
+    db.packingAudit.findFirst({where:{shop,carrier:"Geniki",pickupDate:date,action:"handover"},orderBy:{createdAt:"desc"},select:{employeeName:true,createdAt:true}})
+  ]);
+  const acsRows=[...new Map([...storedAcs,...legacy.map(r=>({...r,voucher:r.voucherNumber})),...manual.map(r=>({...r,voucher:r.voucherNo}))].filter(r=>r.voucher).map(r=>[r.voucher,r])).values()];
+  const geniki=genikiRows.filter(r=>athensDay(r.createdAt)===date);
+  const future=geniki.filter(r=>r.pickupDate&&r.pickupDate>today).map(r=>({orderName:r.orderName,pickupDate:r.pickupDate}));
+  const acsList=lists.filter(r=>/^\d+$/.test(r.pickupListNo));
+  return {date,today,sandbox,acs:{...stats(acsRows),lists:acsList,blocked:acsBlocked,lock:locks.find(r=>r.carrier==="ACS")?.state||null,last:acsAudit},geniki:{...stats(geniki),blocked:genikiBlocked,future,lock:locks.find(r=>r.carrier==="Geniki")?.state||null,record:genikiRecord,last:genikiAudit,newAfterClose:genikiRecord?geniki.filter(r=>r.createdAt>genikiRecord.finalizedAt).length:0}};
+}
+async function beginHandover(shop,carrier,date){
+  // Serializable with the packing claim: no new station voucher can start while closing.
+  await db.$transaction(async tx=>{
+    const existing=await tx.packingHandoverLock.findUnique({where:{shop_carrier_date:{shop,carrier,date}}});
+    if(existing&&["issuing","review"].includes(existing.state))throw new Error("A previous handover is in progress or uncertain. Check Daily Labels in Shopify before retrying.");
+    const blockers=await openChecks(shop,carrier,date,tx);
+    if(blockers.length)throw new Error("Verify all pending shipping labels first: "+blockers.map(x=>x.orderName).join(", "));
+    await tx.packingHandoverLock.upsert({where:{shop_carrier_date:{shop,carrier,date}},create:{shop,carrier,date,state:"issuing"},update:{state:"issuing"}});
+  },{isolationLevel:"Serializable"});
+}
+async function finishHandover(identity,carrier,date,details){
+  await db.$transaction(async tx=>{
+    await tx.packingAudit.create({data:audit(identity,"handover",details,{carrier,pickupDate:date})});
+    await tx.packingHandoverLock.update({where:{shop_carrier_date:{shop:identity.shop,carrier,date}},data:{state:"done"}});
+  });
+}
+async function acsPdf(number,date){
+  const bytes=extractPdfBytesFromAcsResponse(await printAcsPickupList(number,date));
+  if(!bytes?.length)throw new Error("ACS returned no pickup list PDF. Reprint the existing list.");
+  return {pdf:Buffer.from(bytes).toString("base64"),documentName:"ACS pickup list "+number};
+}
+export async function operationsAction(admin,identity,form){
+  const shop=identity.shop,intent=String(form.get("intent")||""),date=String(form.get("date")||"");
+  if(intent==="historyReprint"){
+    const id=String(form.get("auditId")||"");
+    const entry=await db.packingAudit.findFirst({where:{shop,id,action:"completed"}});
+    if(!entry)throw new Error("Completed packing record not found.");
+    const row=await db.courierShipment.findFirst({where:{...scope(shop),...active,id:String(entry.details?.shipmentId||""),voucher:entry.details?.voucher||"invalid"}});
+    if(!row)throw new Error("Voucher is no longer active. Ask your administrator to review it.");
+    const pdf=await labelPdf(row);
+    await db.packingAudit.create({data:audit(identity,"reprint",{voucher:row.voucher},{orderId:entry.orderId,orderName:entry.orderName,carrier:row.carrier,pickupDate:row.pickupDate})});
+    return {pdf,documentName:"Shipping label",message:"Existing voucher retrieved; no new shipment created."};
+  }
+  if(!validDay(date)||date>packingToday())throw new Error("Choose today or a past handover date.");
+  const data=await loadHandover(admin,shop,date);
+  if(intent==="acsPrintList"){
+    if(data.sandbox)throw new Error("ACS is disabled in the test store.");
+    const number=String(form.get("number")||"");
+    if(!data.acs.lists.some(l=>l.pickupListNo===number))throw new Error("Pickup list not found for this date.");
+    const result=await acsPdf(number,date);
+    await db.packingAudit.create({data:audit(identity,"handover_reprint",{number},{carrier:"ACS",pickupDate:date})});
+    return result;
+  }
+  const carrier=intent==="acsGenerate"?"ACS":intent==="genikiFinalize"?"Geniki":null;
+  if(!carrier)throw new Error("Unknown operation.");
+  if(form.get("confirmed")!=="yes")throw new Error("Confirm the handover first.");
+  if(carrier==="ACS"&&(data.sandbox||!data.acs.orders))throw new Error("No live ACS vouchers for this pickup date.");
+  if(carrier==="Geniki"&&(!data.geniki.orders||!validHandoverDate(date,packingToday())))throw new Error("No Geniki vouchers for this creation date.");
+  if(carrier==="Geniki"&&data.geniki.future.length)throw new Error("Some vouchers were prepared for a future pickup. Geniki closes by creation date; finalize this creation date when all parcels are ready for collection.");
+  await beginHandover(shop,carrier,date);
+  let result;
+  try{
+    if(carrier==="ACS"){
+      result=extractIssuePickupListResult(await issueAcsPickupList(date));
+      if(!result.pickupListNo||!/^\d+$/.test(result.pickupListNo))throw new Error(result.errorMessage||"ACS did not return a pickup list number.");
+      await finishHandover(identity,carrier,date,{number:result.pickupListNo,orders:data.acs.orders,parcels:data.acs.parcels,unprinted:result.unprintedVouchers});
+    }else{
+      result=await finalizeGenikiDay(shop,date,data.sandbox?"test":"live",packingToday());
+      // The service itself reports when the courier accepted but the history write failed.
+      await finishHandover(identity,carrier,date,{messages:result.messages,orders:data.geniki.orders,parcels:data.geniki.parcels});
+    }
+  }catch(e){
+    await db.packingHandoverLock.updateMany({where:{shop,carrier,date,state:"issuing"},data:{state:"review"}});
+    throw new Error("Handover requires review: "+e.message+" Check Shopify Daily Labels before retrying.");
+  }
+  if(carrier==="Geniki")return {message:result.messages.join(" ")};
+  try{return {...await acsPdf(result.pickupListNo,date),message:"ACS pickup list "+result.pickupListNo+" issued.",warnings:result.unprintedVouchers||[]};}
+  catch(e){return {error:"ACS list "+result.pickupListNo+" was issued. Reprint it from the existing lists. "+e.message};}
+}
+export async function loadHistory(shop,query=""){
+  const q=String(query||"").trim().slice(0,100);
+  const entries=await db.packingAudit.findMany({where:{shop,...(q?{OR:[{orderName:{contains:q,mode:"insensitive"}},{details:{path:["voucher"],string_contains:q}},{employeeName:{contains:q,mode:"insensitive"}}]}:{})},orderBy:{createdAt:"desc"},take:150});
+  // Enrich completion with the persisted per-item exceptions and the current voucher state.
+  const sessionIds=[...new Set(entries.filter(e=>e.action==="completed"&&e.sessionId).map(e=>e.sessionId))];
+  const checks=await db.packingAudit.findMany({where:{shop,sessionId:{in:sessionIds},action:"product_check"},select:{sessionId:true,details:true,createdAt:true}});
+  const map=new Map(checks.map(e=>[e.sessionId,e]));
+  return entries.map(e=>({...e,productCheck:e.action==="completed"?map.get(e.sessionId)||null:null}));
+}
+export async function loadOverview(admin,shop){
+  const today=packingToday(),tomorrow=nextPickupDay(today);
+  const [reserved,packedRows,shipments]=await Promise.all([
+    db.packingStationPending.findMany({where:{shop},select:{orderId:true,state:true,pickupDate:true}}),
+    db.packingAudit.findMany({where:{shop,action:"completed",createdAt:dateRange(today)},select:{createdAt:true,details:true}}),
+    db.courierShipment.findMany({where:{...scope(shop),...active,pickupDate:{in:[today,tomorrow]}},select:{pickupDate:true,pieces:true,labels:true,carrier:true}})
+  ]);
+  const reservedIds=new Set(reserved.map(r=>r.orderId));
+  let waiting=0,after=null,hasMore=false;
+  for(let page=0;page<20;page++){
+    const {data}=await adminGraphql(admin,`query($after:String){orders(first:50,after:$after,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} shippingAddress{countryCodeV2}}}}`,{after});
+    waiting+=data.orders.nodes.filter(o=>!reservedIds.has(o.id)&&!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&["GR","CY","BG"].includes(o.shippingAddress?.countryCodeV2)).length;
+    hasMore=data.orders.pageInfo.hasNextPage;if(!hasMore)break;after=data.orders.pageInfo.endCursor;
+  }
+  return {today,tomorrow,waiting,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
+}
