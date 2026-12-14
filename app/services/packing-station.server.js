@@ -7,7 +7,7 @@ import {batchPickupDate} from "./batch-pickup-date";
 import {genikiLive,genikiSandbox,isCourierTestShop} from "./geniki.server";
 import {extractPdfBytesFromAcsResponse,printAcsVoucher} from "./acs.server";
 import {isPosOrder,isStorePickup} from "./order-display";
-import {remainingLines,verifyScans,giftSampleCount,scanLabel,scanCode} from "./packing-station";
+import {remainingLines,verifyPackingChecks,giftSampleCount,scanLabel,scanCode} from "./packing-station";
 import {PDFDocument} from "pdf-lib";
 
 export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -50,7 +50,7 @@ async function confirmedShipment(admin,shop,pending){
   if(order.displayFulfillmentStatus!=="FULFILLED"||!labels.every(n=>tracking.has(n)))throw new Error("Voucher exists but Shopify fulfillment or tracking is incomplete. Review the existing shipment before continuing.");
   return {row,labels};
 }
-async function labelPdf(row){
+export async function labelPdf(row){
   const pdf=await PDFDocument.create();
   const api=row.environment==="test"?genikiSandbox:genikiLive;
   const key=row.carrier==="Geniki"?await api.authenticate():null;
@@ -94,10 +94,12 @@ export async function packingAction(admin,shop,f){
   const employee=await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}});
   if(!employee)throw new Error("Choose an employee.");
   const first=()=>db.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  const audit=(pending,action,details={})=>({shop,employeeId,employeeName:employee.name,sessionId:["reprint","skip","release"].includes(action)?null:pending?.id||null,orderId:pending?.orderId||null,orderName:pending?.orderName||null,action,carrier:pending?.carrier||null,pickupDate:pending?.pickupDate||null,details});
   if(intent==="assign"){
     const ids=[...new Set(f.getAll("orderIds").map(String))];
     if(!ids.length||ids.length>50||ids.some(id=>!/^gid:\/\/shopify\/Order\/\d+$/.test(id)))throw new Error("Select between 1 and 50 orders.");
     if(await first())throw new Error("Finish or release your current batch first.");
+    const pickupDate=batchPickupDate(new URLSearchParams({batchPickupDate:String(f.get("batchPickupDate")||"")}),"",packingToday());
     const rules=await rulesFor(shop);
     const rows=[];
     for(const id of ids){
@@ -105,12 +107,13 @@ export async function packingAction(admin,shop,f){
       if(!o||!matchesFulfillmentScope(o,"unfulfilled")||isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("An order is no longer eligible. Refresh the list.");
       const details=await packingOrder(admin,id);
       if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Prepare Orders.");
-      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:rules[o.shippingAddress.countryCodeV2],position:rows.length});
+      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:rules[o.shippingAddress.countryCodeV2],position:rows.length,pickupDate});
     }
     try{
       await db.$transaction(async tx=>{
         if(await tx.packingStationPending.findFirst({where:{shop,employeeId}}))throw new Error("Employee already has an assigned batch.");
         await tx.packingStationPending.createMany({data:rows});
+        await tx.packingAudit.create({data:audit(null,"assign",{orders:rows.map(r=>r.orderName),pickupDate})});
       },{isolationLevel:"Serializable"});
     }catch(e){if(["P2002","P2034"].includes(e.code))throw new Error("One or more orders were just assigned to another employee. Refresh and select again.");throw e;}
     return {assigned:true};
@@ -118,8 +121,7 @@ export async function packingAction(admin,shop,f){
   if(intent==="skip"){
     const pending=await first();
     if(!pending||pending.orderId!==String(f.get("orderId"))||pending.state!=="queued")throw new Error("This order cannot be skipped now.");
-    const removed=await db.packingStationPending.deleteMany({where:{id:pending.id,shop,employeeId,state:"queued"}});
-    if(!removed.count)throw new Error("Order changed. Reload.");
+    await db.$transaction(async tx=>{const removed=await tx.packingStationPending.deleteMany({where:{id:pending.id,shop,employeeId,state:"queued"}});if(!removed.count)throw new Error("Order changed. Reload.");await tx.packingAudit.create({data:audit(pending,"skip")});});
     return {skipped:true};
   }
   if(intent==="releaseBatch"){
@@ -132,6 +134,7 @@ export async function packingAction(admin,shop,f){
       const blocked=await tx.packingStationPending.count({where:{shop,employeeId,state:{not:"queued"}}});
       if(blocked)throw new Error("Resolve pending shipments before releasing orders.");
       const removed=await tx.packingStationPending.deleteMany({where:{shop,employeeId,state:"queued"}});
+      await tx.packingAudit.create({data:audit(null,"release_batch",{count:removed.count})});
       return {released:true,releasedCount:removed.count};
     },{isolationLevel:"Serializable"});
     console.info("PACKING_RELEASE_BATCH",{shop,employeeId,releasedCount:result.releasedCount});
@@ -152,15 +155,21 @@ export async function packingAction(admin,shop,f){
     if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Prepare Orders.");
     if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Prepare Orders.");
     const lines=await packingLines(admin,order);
-    const scans=f.getAll("scan").map(String);
-    if(scans.length>1000)throw new Error("Too many scans.");
-    verifyScans(lines,scans);
+    let checks;
+    try{checks=f.has("checks")?JSON.parse(String(f.get("checks"))):f.getAll("scan").map(code=>({type:"scan",code:String(code)}));}catch{throw new Error("Invalid product checks.");}
+    const checked=verifyPackingChecks(lines,checks);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
     if(Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
     if(f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
-    const claimed=await db.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier}});
-    if(!claimed.count)throw new Error("Order already being processed. Reload.");
-    pending.carrier=carrier;
+    pending.carrier=carrier;pending.pickupDate=pickupDate;
+    await db.$transaction(async tx=>{
+      const lock=await tx.packingHandoverLock.findFirst({where:{shop,carrier,date:carrier==="ACS"?pickupDate:packingToday(),state:{in:["issuing","review"]}}});
+      if(lock)throw new Error("Daily handover in progress or awaiting review. Finish it before issuing more vouchers.");
+      const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier,pickupDate}});
+      if(!claimed.count)throw new Error("Order already being processed. Reload.");
+      // Replace the previous attempt only if a failed request was explicitly released and a new session created.
+      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,samples:giftSampleCount(lines),wishesConfirmed:true,pieces})});
+    },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id});
       const warnings=[];
@@ -184,25 +193,29 @@ export async function packingAction(admin,shop,f){
     if(pending.state!=="review"&&!(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()>120000))throw new Error("The active label must be verified.");
     const order=await packingOrder(admin,pending.orderId);
     if(order.acs?.value||await shipmentFor(shop,order)||order.displayFulfillmentStatus==="FULFILLED")throw new Error("A shipment or unresolved courier request exists. Review it before releasing this order.");
-    const released=await db.packingStationPending.deleteMany({where:{shop,id:pending.id,updatedAt:pending.updatedAt}});
-    if(!released.count)throw new Error("Packing session changed. Reload.");
+    await db.$transaction(async tx=>{const released=await tx.packingStationPending.deleteMany({where:{shop,id:pending.id,updatedAt:pending.updatedAt}});if(!released.count)throw new Error("Packing session changed. Reload.");await tx.packingAudit.create({data:audit(pending,"release")});});
     return {released:true};
   }
   if(pending.state!=="label")throw new Error("Resolve the current shipment first.");
   if(intent==="reprint"){
     const {row,labels}=await confirmedShipment(admin,shop,pending);
     if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before printing.");
-    return {pdf:await labelPdf(row),documentName:"Shipping label"};
+    const pdf=await labelPdf(row);
+    await db.packingAudit.create({data:audit(pending,"reprint",{voucher:row.voucher})});
+    return {pdf,documentName:"Shipping label"};
   }
   if(intent==="label"){
-    const {labels}=await confirmedShipment(admin,shop,pending);
+    const {row,labels}=await confirmedShipment(admin,shop,pending);
     if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before scanning.");
     const result=scanLabel(labels,pending.verified,String(f.get("barcode")||""));
     if(result.error)return {error:result.error};
     const where={shop,id:pending.id,state:"label",updatedAt:pending.updatedAt};
     if(result.complete){
-      const deleted=await db.packingStationPending.deleteMany({where});
-      if(!deleted.count)throw new Error("Packing session changed. Reload.");
+      await db.$transaction(async tx=>{
+        const deleted=await tx.packingStationPending.deleteMany({where});
+        if(!deleted.count)throw new Error("Packing session changed. Reload.");
+        await tx.packingAudit.create({data:audit(pending,"completed",{shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
+      });
       return {completed:true,orderId:pending.orderId};
     }
     const updated=await db.packingStationPending.updateMany({where,data:{verified:result.verified}});
