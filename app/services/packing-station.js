@@ -19,7 +19,7 @@ export function remainingLines(order) {
     const id = variant?.id || line.id;
     const existing = byVariant.get(id);
     if (existing) { existing.quantity += item.remainingQuantity; continue; }
-    byVariant.set(id, {id, title:line.title, variantTitle:line.variantTitle, productType:variant?.product?.productType || "", image:line.image?.url || null,
+    byVariant.set(id, {id, title:line.title, variantTitle:line.variantTitle, productType:variant?.product?.productType || "", mainCollection:variant?.product?.main===true, lastPieces:typeof variant?.product?.last==="boolean"?variant.product.last:null, image:line.image?.url || null,
       codes:[...new Set((variant?.barcodes?.nodes || []).map(x => scanCode(x.value)).filter(Boolean))], quantity:item.remainingQuantity});
   }
   return [...byVariant.values()];
