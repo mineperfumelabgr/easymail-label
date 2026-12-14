@@ -32,7 +32,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       if(!pending){
         const order=await packingOrder(admin,current.orderId);
         selected.note=order.note||"";selected.tags=order.tags||[];
-        lines=await packingLines(admin,order);
+        lines=await packingLines(admin,order,{guides:true});
       }else{
         const shipment=await db.courierShipment.findFirst({where:{shop,OR:[{orderId:current.orderId},{sourceOrderId:current.orderId}],carrier:current.carrier,status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"},select:{codAmount:true,voucher:true}});
         if(shipment?.voucher&&shipment.codAmount!=null)selected.cod={...selected.cod,enabled:Number(shipment.codAmount)>0,amount:Number(shipment.codAmount)};
