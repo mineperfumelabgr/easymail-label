@@ -35,8 +35,8 @@ export function scanProduct(lines, counts, raw) {
   return {id:line.id, counts:{...counts,[line.id]:(counts[line.id] || 0)+1}};
 }
 
-export function allVerified(lines, counts) {
-  return lines.length > 0 && lines.every(line => counts[line.id] === line.quantity);
+export function allVerified(lines, counts, allowManual=false) {
+  return lines.length > 0 && lines.every(line => (allowManual||line.codes.length>0)&&counts[line.id] === line.quantity);
 }
 
 export function verifyScans(lines, scans) {
@@ -111,7 +111,7 @@ export function verifyPackingChecks(lines,checks){
     if(entry.type==="manual")manual.push({id:active.id,title:active.title,variantTitle:active.variantTitle||"",reason:entry.reason});
     counts=result.counts;
   }
-  if(!allVerified(lines,counts))throw new Error("Check all required products before continuing.");
+  if(!allVerified(lines,counts,true))throw new Error("Check all required products before continuing.");
   return {counts,manual,units:checks.length,scanned:checks.length-manual.length};
 }
 export function nextPickupDay(today){
