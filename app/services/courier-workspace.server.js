@@ -127,6 +127,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
         pieces: order.acs?.value ? null : options.pieces || 1,
         reference: randomUUID(),
         fulfillmentPlan: groups.map(({ location, ...plan }) => plan),
+        pickupDate: order.acs?.value ? null : (options.pickupDate || todayYMD()),
       },
     });
   if (carrier === "ACS") {
