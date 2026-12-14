@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
 import { PrintDocuments } from "./PrintDocuments";
+import {OperationsNav} from "./PackingOperations";
 import { scanGuidedProduct, nextPackingLine, packingChecklist, allVerified, giftSampleCount, manualProduct, manualReasons, nextPickupDay } from "../services/packing-station";
 import "../styles/packing-station.css";
 
@@ -246,7 +247,7 @@ export default function PackingStation({standalone=false}){
   const [releaseOpen,setReleaseOpen]=useState(false);
   const busy=fetcher.state!=="idle";
   const navigate=useNavigate();
-  const href=(changes={})=>(standalone?"/packing?":"/app/packing-station?")+new URLSearchParams(Object.fromEntries(Object.entries({country,carrier,employee:standalone?null:employee?.id,after,...changes}).filter(([,v])=>v)));
+  const href=(changes={})=>(standalone?"/packing?":"/app/packing-station?")+new URLSearchParams(Object.fromEntries(Object.entries({view:standalone?"packing":null,country,carrier,employee:standalone?null:employee?.id,after,...changes}).filter(([,v])=>v)));
   useEffect(()=>{setOperator(employee?.id||"");setChosen([]);setReleaseOpen(false);},[employee?.id,country,carrier,after,own.length]);
   function assign(){
     if(!employee||busy||!chosen.length)return;
@@ -266,6 +267,7 @@ export default function PackingStation({standalone=false}){
   }
   return <main className={"packing-station "+(standalone?"ps-standalone":"")}>
     <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">MINE · COURIER APP</p><h1>Packing Station</h1><p>One order. One package. One verified label.</p></div>{standalone?<fetcher.Form method="post" onSubmit={e=>{if(own.length&&!window.confirm("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated."))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>Lock station</button></fetcher.Form>:<Link className="ps-back" to="/app">← Prepare Orders</Link>}</header>
+    {standalone&&<OperationsNav view="packing" activeBatch={own.length>0}/>}
     <Steps stage={pending?2:own.length?1:0}/>
     <div className="ps-operator"><div className="ps-operator-icon"><PsIcon name="user" size={23}/></div>
       {standalone?<div className="ps-operator-field"><p className="ps-eyebrow">SIGNED IN</p><strong>{employee?.name}</strong></div>:<label className="ps-field ps-operator-field">Packing operator<select value={operator} disabled={busy} onChange={e=>{setOperator(e.target.value);navigate(href({employee:e.target.value,after:null}));}}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>}
@@ -283,6 +285,7 @@ export default function PackingStation({standalone=false}){
     </div>:<section className="ps-panel ps-selection-panel" aria-label="Select unfulfilled orders">
       <div className="ps-order-head"><div><p className="ps-eyebrow">AVAILABLE FOR PACKING</p><h2>Unfulfilled orders</h2><p>Select the orders you want to prepare.</p></div><div className="ps-available-count"><strong>{orders.length}</strong><small>on this page</small></div></div>
       <Form method="get" className="ps-filters ps-filterbar">
+        {standalone&&<input type="hidden" name="view" value="packing"/>}
         {!standalone&&<input type="hidden" name="employee" value={employee?.id||""}/>}
         <label className="ps-field">Country<select name="country" defaultValue={country}><option value="">All countries</option><option value="GR">Greece</option><option value="CY">Cyprus</option><option value="BG">Bulgaria</option></select></label>
         <label className="ps-field">Courier<select name="carrier" defaultValue={carrier}><option value="">All couriers</option><option>ACS</option><option>Geniki</option></select></label>
