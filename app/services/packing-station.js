@@ -36,7 +36,7 @@ export function scanProduct(lines, counts, raw) {
 }
 
 export function allVerified(lines, counts) {
-  return lines.length > 0 && lines.every(line => line.codes.length > 0 && counts[line.id] === line.quantity);
+  return lines.length > 0 && lines.every(line => counts[line.id] === line.quantity);
 }
 
 export function verifyScans(lines, scans) {
@@ -85,4 +85,37 @@ export function packingChecklist({productsComplete,noteConfirmed,samplesConfirme
   if (!samplesConfirmed) return "samples";
   if (!wishesConfirmed) return "wishes";
   return "shipping";
+}
+
+export const manualReasons=Object.freeze({
+  missing:"Missing barcode / Old label",
+  damaged:"Damaged or unreadable barcode",
+  last_pieces:"Last Pieces collection"
+});
+export function manualProduct(lines,counts,id,reason){
+  const active=nextPackingLine(lines,counts);
+  if(!active||active.id!==id)return {error:"Confirm the highlighted item only."};
+  if(!Object.hasOwn(manualReasons,reason))return {error:"Select a valid reason."};
+  return {id,counts:{...counts,[id]:(counts[id]||0)+1}};
+}
+// Replay the ordered checks server-side. Never accept client counts or titles.
+export function verifyPackingChecks(lines,checks){
+  if(!Array.isArray(checks)||checks.length>1000)throw new Error("Invalid product checks.");
+  let counts={};const manual=[];
+  for(const entry of checks){
+    if(!entry||typeof entry!=="object")throw new Error("Invalid product check.");
+    const active=nextPackingLine(lines,counts);
+    const result=entry.type==="scan"&&typeof entry.code==="string"?scanGuidedProduct(lines,counts,entry.code):
+      entry.type==="manual"?manualProduct(lines,counts,entry.id,entry.reason):{error:"Invalid product check."};
+    if(result.error)throw new Error(result.error);
+    if(entry.type==="manual")manual.push({id:active.id,title:active.title,variantTitle:active.variantTitle||"",reason:entry.reason});
+    counts=result.counts;
+  }
+  if(!allVerified(lines,counts))throw new Error("Check all required products before continuing.");
+  return {counts,manual,units:checks.length,scanned:checks.length-manual.length};
+}
+export function nextPickupDay(today){
+  const date=new Date(today+"T12:00:00Z");
+  date.setUTCDate(date.getUTCDate()+1);
+  return date.toISOString().slice(0,10);
 }
