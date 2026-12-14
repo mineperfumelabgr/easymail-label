@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines,nextPackingLine,scanGuidedProduct,packingChecklist} from "../app/services/packing-station.js";
+import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines,nextPackingLine,scanGuidedProduct,packingChecklist,manualProduct,verifyPackingChecks,nextPickupDay} from "../app/services/packing-station.js";
 
 const items=[
   {id:"50",codes:["00123"],quantity:2,variantTitle:"50ml",productType:"EAU DE PARFUM"},
@@ -73,4 +73,29 @@ test("packing checklist requires wishes after products, notes and samples",()=>{
   assert.equal(packingChecklist({...ready,samplesConfirmed:false}),"samples");
   assert.equal(packingChecklist({...ready,wishesConfirmed:false}),"wishes");
   assert.equal(packingChecklist(ready),"shipping");
+});
+
+test("manual check handles missing labels one item at a time",()=>{
+  const lines=[{id:"old",title:"Old perfume",variantTitle:"20 ml",codes:[],quantity:2},...items];
+  assert.ok(manualProduct(lines,{},"50","missing").error);
+  assert.ok(manualProduct(lines,{},"old","invented").error);
+  const a=manualProduct(lines,{},"old","missing");
+  assert.equal(a.counts.old,1);
+  assert.equal(nextPackingLine(lines,a.counts).id,"old");
+  assert.throws(()=>verifyPackingChecks(lines,[{type:"manual",id:"old",reason:"missing"}]),/all required/);
+  const checks=[{type:"manual",id:"old",reason:"missing"},{type:"manual",id:"old",reason:"last_pieces"},{type:"scan",code:"00123"},{type:"manual",id:"50",reason:"damaged"},{type:"scan",code:"00456"}];
+  const result=verifyPackingChecks(lines,checks);
+  assert.equal(result.units,5);assert.equal(result.scanned,2);assert.equal(result.manual.length,3);
+  assert.equal(result.manual[0].title,"Old perfume");
+  assert.throws(()=>verifyPackingChecks(lines,[...checks,{type:"manual",id:"old",reason:"missing"}]),/highlighted/);
+});
+test("server replay rejects forged checks, wrong order and quantities",()=>{
+  assert.throws(()=>verifyPackingChecks(items,[{type:"scan",code:"00456"}]),/highlighted/);
+  assert.throws(()=>verifyPackingChecks(items,[{type:"manual",id:"50",reason:"anything"}]),/valid reason/);
+  assert.throws(()=>verifyPackingChecks(items,[{type:"manual",id:"100",reason:"missing"}]),/highlighted/);
+  assert.throws(()=>verifyPackingChecks(items,[{type:"manual",id:"50",reason:"damaged",quantity:2}]),/all required/);
+});
+test("next pickup day crosses month and year boundaries",()=>{
+  assert.equal(nextPickupDay("2026-12-31"),"2027-01-01");
+  assert.equal(nextPickupDay("2028-02-28"),"2028-02-29");
 });
