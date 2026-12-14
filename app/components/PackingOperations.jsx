@@ -1,0 +1,74 @@
+import {useState} from "react";
+import {Form,Link,useFetcher,useLoaderData} from "react-router";
+import {PrintDocuments} from "./PrintDocuments";
+import {manualReasons} from "../services/packing-station";
+
+const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/Athens",dateStyle:"short",timeStyle:"short"}):"—";
+export function OperationsNav({view,activeBatch=false}){
+  const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"]];
+  return <nav className="po-nav" aria-label="Warehouse navigation">{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(activeBatch&&key!==view&&!window.confirm("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated."))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
+}
+function Metric({label,value,description}){
+  return <div className="po-metric"><small>{label}</small><strong>{value}</strong><span>{description}</span></div>;
+}
+export function AuditHistory({entries=[],query="",admin=false}){
+  const fetcher=useFetcher(),busy=fetcher.state!=="idle";
+  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Operational history</h2><span>Latest 150 matching events</span></div>
+    <Form method="get" className="po-search"><input type="hidden" name="view" value="history"/><input name="q" defaultValue={query} placeholder="Order, voucher or operator" aria-label="Search history"/><button className="ps-secondary">Search</button></Form>
+    {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}{fetcher.data?.message&&<p className="ps-feedback ps-success">{fetcher.data.message}</p>}
+    {fetcher.data?.pdf&&<PrintDocuments result={fetcher.data}/>}
+    {!entries.length&&<p>No matching recorded operations. History starts when this update is installed.</p>}
+    {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
+      {check&&<p className={manual.length?"po-warning":"po-good"}>{check.scanned||0} scanned · {manual.length} manual</p>}
+      {manual.length>0&&<details><summary>Manual verification details ({manual.length})</summary>{manual.map((m,i)=><p key={i}>{m.title} {m.variantTitle} — {manualReasons[m.reason]||m.reason}</p>)}</details>}
+      {e.action==="assign"&&<details><summary>{e.details?.orders?.length||0} orders · Pickup {e.details?.pickupDate}</summary><p>{e.details?.orders?.join(", ")}</p></details>}
+      {e.action==="release_batch"&&<p>{e.details?.count||0} orders returned to unfulfilled</p>}
+      {e.details?.voucher&&<p>Voucher: <strong>{e.details.voucher}</strong></p>}
+      {e.action==="completed"&&e.details?.assignedAt&&<small>Elapsed since assignment: {Math.max(0,Math.round((new Date(e.createdAt)-new Date(e.details.assignedAt))/60000))} min (includes queue time)</small>}
+      {e.action==="handover"&&<p>{e.details?.number?"List "+e.details.number+" · ":""}{e.details?.orders??"—"} orders · {e.details?.parcels??"—"} parcels</p>}
+      {e.action==="handover"&&e.details?.messages?.map((message,i)=><small key={i}>{message}</small>)}
+      {!admin&&e.action==="completed"&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>fetcher.submit({intent:"historyReprint",auditId:e.id},{method:"post"})}>Reprint existing label</button>}
+    </article>})}
+  </section>;
+}
+function Handover({handover}){
+  const fetcher=useFetcher(),busy=fetcher.state!=="idle",d=handover;
+  const [confirm,setConfirm]=useState("");
+  const send=(intent,number)=>{setConfirm("");fetcher.submit({intent,date:d.date,confirmed:"yes",...(number?{number}:{})},{method:"post"});};
+  const cards=[["ACS",d.acs,"Pickup date","acsGenerate"],["Geniki",d.geniki,"Voucher creation date","genikiFinalize"]];
+  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Daily Handover</h2></div>
+    <Form method="get" className="po-search"><input type="hidden" name="view" value="handover"/><label className="ps-field">Date<input type="date" name="date" defaultValue={d.date} max={d.today} required/></label><button className="ps-secondary">Show date</button></Form>
+    {d.sandbox&&<p className="ps-feedback ps-info">Test store · no live ACS requests</p>}
+    {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
+    {fetcher.data?.message&&<p className="ps-feedback ps-success" role="status">{fetcher.data.message}</p>}
+    {fetcher.data?.warnings?.length>0&&<div className="ps-feedback ps-error"><strong>ACS reported unprinted vouchers</strong>{fetcher.data.warnings.map(x=><p key={x}>{x}</p>)}</div>}
+    <div className="po-couriers">{cards.map(([name,card,basis,intent])=>{const blocked=card.blocked?.length||card.future?.length||card.warning||["issuing","review"].includes(card.lock);return <article className="po-courier" key={name}><div className="po-event-head"><h2 style={{color:name==="ACS"?"#af232c":"#174d94"}}>{name}</h2><span>{basis} · {d.date}</span></div>
+      <div className="po-metrics"><Metric label="Orders / vouchers" value={card.orders} description="Known active records"/><Metric label="Parcels" value={card.parcels} description="Known pieces"/></div>
+      {card.last&&<p>Last station handover: {card.last.employeeName} · {formatTime(card.last.createdAt)}</p>}
+      {card.record&&<p className="po-good">Geniki confirmed · {formatTime(card.record.finalizedAt)}{card.newAfterClose?" · "+card.newAfterClose+" newer vouchers":""}</p>}
+      {card.warning&&<p className="ps-feedback ps-error">Courier data unavailable: {card.warning}</p>}
+      {card.blocked?.length>0&&<div className="ps-feedback ps-error"><strong>Finish shipping label checks first</strong>{card.blocked.map(r=><p key={r.orderName}>{r.orderName} · {r.state}</p>)}</div>}
+      {card.future?.length>0&&<div className="ps-feedback ps-info"><strong>Future pickup in this creation day</strong>{card.future.map(r=><p key={r.orderName}>{r.orderName} · {r.pickupDate}</p>)}<p>Geniki closes by creation date. Select this creation date again when every parcel is ready for collection.</p></div>}
+      {["issuing","review"].includes(card.lock)&&<p className="ps-feedback ps-error">Previous request needs review in Shopify. Do not send it again before checking.</p>}
+      {name==="ACS"&&card.lists?.length>0&&<div className="po-lists"><strong>Existing pickup lists</strong>{card.lists.map(l=><div key={l.pickupListNo}><span>#{l.pickupListNo} · {l.listVouchersCount} vouchers</span><button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("acsPrintList",l.pickupListNo)}>Reprint A4</button></div>)}</div>}
+      <button type="button" disabled={busy||!!blocked||!card.orders||(name==="ACS"&&d.sandbox)||(name==="Geniki"&&!!card.record&&!card.newAfterClose)} onClick={()=>setConfirm(name)}>{name==="ACS"?(card.lists?.length?"Generate additional ACS list":"Generate & print ACS list"):(card.record?(card.newAfterClose?"Finalize newer Geniki vouchers":"Already finalized"):"Finalize Geniki handover")}</button>
+      {confirm===name&&<div className="ps-skip"><strong>Confirm {name} handover for {d.date}?</strong><p>Check that all parcels are physically ready. Previously issued lists can be reprinted without a new closure.</p><div className="ps-actions"><button type="button" disabled={busy} onClick={()=>send(intent)}>Confirm handover</button><button type="button" className="ps-secondary" onClick={()=>setConfirm("")}>Cancel</button></div></div>}
+    </article>})}</div>
+    <small>Counts reflect records available to this app, including manual/legacy ACS where available. Carrier acceptance is not proof of physical pickup. Geniki closes all pending jobs created on the selected date.</small>
+    {fetcher.data?.pdf&&<PrintDocuments result={fetcher.data}/>}
+  </section>;
+}
+export default function PackingOperations(){
+  const page=useLoaderData(),fetcher=useFetcher();
+  return <main className="packing-station ps-standalone po-operations">
+    <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
+    <OperationsNav view={page.view}/>
+    {page.view==="overview"?<section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Today's overview</h2><span>{page.overview.today}</span></div><div className="po-metrics">
+      <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description="Unassigned eligible orders"/>
+      <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting shipment/label review"}/>
+      <Metric label="Packed today" value={page.overview.packed} description="Shipping labels verified"/>
+      <Metric label="Pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
+      <Metric label="Pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
+    </div>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
+  </main>;
+}

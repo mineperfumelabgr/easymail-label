@@ -1,6 +1,10 @@
 import {useEffect,useState} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
 import PackingStation from "../components/PackingStation";
+import PackingOperations from "../components/PackingOperations";
+import {loadOverview,loadHandover,loadHistory,operationsAction} from "../services/packing-operations.server";
+import db from "../db.server";
+import {packingToday} from "../services/packing-station.server";
 import {loadPackingPage} from "../services/packing-page.server";
 import {packingAction} from "../services/packing-station.server";
 import {deviceFor,packingIdentity,packingAdmin,redeemPairing,loginPacking,lockPacking,checkOrigin,noStoreHeaders} from "../services/packing-access.server";
@@ -16,8 +20,21 @@ export async function loader({request}){
   if(!identity)return data({mode:"pin",deviceName:device.name},{headers:noStoreHeaders()});
   try{
     const admin=await packingAdmin(identity);
-    const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
-    return data({...page,mode:"active"},{headers:noStoreHeaders()});
+    const p=new URL(request.url).searchParams;
+    const requested=p.get("view");
+    const view=["overview","packing","handover","history"].includes(requested)?requested:"overview";
+    if(view==="packing"){
+      const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
+      return data({...page,view,mode:"active"},{headers:noStoreHeaders()});
+    }
+    const base={view,mode:"active",employee:identity.employee};
+    if(view==="overview"){
+      const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
+      return data({...base,overview,ownCount},{headers:noStoreHeaders()});
+    }
+    if(view==="handover")return data({...base,handover:await loadHandover(admin,identity.shop,p.get("date")||packingToday())},{headers:noStoreHeaders()});
+    const query=(p.get("q")||"").slice(0,100);
+    return data({...base,history:await loadHistory(identity.shop,query),query},{headers:noStoreHeaders()});
   }catch(e){
     console.error("PACKING WEB LOADER",e?.message||"Unknown error");
     return data({mode:"unavailable",deviceName:device.name},{headers:noStoreHeaders()});
@@ -45,12 +62,13 @@ export async function action({request}){
   }
   const identity=await packingIdentity(request,device);
   if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
-  if(!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
+  const operation=["acsGenerate","acsPrintList","genikiFinalize","historyReprint"].includes(intent);
+  if(!operation&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
   try{
     const admin=await packingAdmin(identity);
-    return reply(await packingAction(admin,identity.shop,form));
+    return reply(operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form));
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }
 function LoginScreen({mode,deviceName}){
@@ -96,5 +114,5 @@ export default function PackingWeb(){
     // This service worker never caches orders, credentials or customer data.
     if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
   },[]);
-  return page.mode==="active"?<PackingStation key={page.employee.id} standalone/>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?(page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>):<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
