@@ -385,3 +385,6 @@
 .packing-station .po-lists{display:grid;gap:8px}
 .packing-station .po-lists>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid #dce4ec;padding-top:8px}
 @media(max-width:720px){.packing-station .po-nav a{font-size:11px;padding:6px 3px}.packing-station .ps-batch-date{flex-basis:100%}.packing-station .ps-batch-actions button.ps-primary{flex:1 1 100%}}
+
+.packing-station .ps-guided-item.ps-manual-verified{background:#fff5e3;border-color:#d5ab61}
+.packing-station .ps-guided-item.ps-manual-verified .ps-line-kicker,.packing-station .ps-guided-item.ps-manual-verified .ps-item-status small{color:#94600e;font-weight:700}
