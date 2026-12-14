@@ -39,9 +39,10 @@ export async function loadHandover(admin,shop,date){
   ]);
   const acsRows=[...new Map([...storedAcs,...legacy.rows.map(r=>({...r,voucher:r.voucherNumber})),...manual.map(r=>({...r,voucher:r.voucherNo}))].filter(r=>r.voucher).map(r=>[r.voucher,r])).values()];
   const geniki=genikiRows.filter(r=>athensDay(r.createdAt)===date);
-  const future=geniki.filter(r=>(!genikiRecord||r.createdAt>genikiRecord.finalizedAt)&&r.pickupDate&&r.pickupDate>today).map(r=>({orderName:r.orderName,pickupDate:r.pickupDate}));
+  const lastGenikiClose=genikiRecord?.finalizedAt||genikiAudit?.createdAt||null;
+  const future=geniki.filter(r=>(!lastGenikiClose||r.createdAt>lastGenikiClose)&&r.pickupDate&&r.pickupDate>today).map(r=>({orderName:r.orderName,pickupDate:r.pickupDate}));
   const acsList=lists.rows.filter(r=>/^\d+$/.test(r.pickupListNo));
-  return {date,today,sandbox,acs:{...stats(acsRows),warning:[legacy.error,lists.error].filter(Boolean).join(" · "),lists:acsList,blocked:acsBlocked,lock:locks.find(r=>r.carrier==="ACS")?.state||null,last:acsAudit},geniki:{...stats(geniki),blocked:genikiBlocked,future,lock:locks.find(r=>r.carrier==="Geniki")?.state||null,record:genikiRecord,last:genikiAudit,newAfterClose:genikiRecord?geniki.filter(r=>r.createdAt>genikiRecord.finalizedAt).length:0}};
+  return {date,today,sandbox,acs:{...stats(acsRows),warning:[legacy.error,lists.error].filter(Boolean).join(" · "),lists:acsList,blocked:acsBlocked,lock:locks.find(r=>r.carrier==="ACS")?.state||null,last:acsAudit},geniki:{...stats(geniki),blocked:genikiBlocked,future,lock:locks.find(r=>r.carrier==="Geniki")?.state||null,record:genikiRecord|| (lastGenikiClose?{finalizedAt:lastGenikiClose}:null),last:genikiAudit,newAfterClose:lastGenikiClose?geniki.filter(r=>r.createdAt>lastGenikiClose).length:0}};
 }
 async function beginHandover(shop,carrier,date){
   // Serializable with the packing claim: no new station voucher can start while closing.
@@ -92,6 +93,7 @@ export async function operationsAction(admin,identity,form){
   if(carrier==="ACS"&&data.acs.warning)throw new Error("ACS counts or existing pickup lists are unavailable. Refresh before issuing.");
   if(carrier==="ACS"&&(data.sandbox||!data.acs.orders))throw new Error("No live ACS vouchers for this pickup date.");
   if(carrier==="Geniki"&&(!data.geniki.orders||!validHandoverDate(date,packingToday())))throw new Error("No Geniki vouchers for this creation date.");
+  if(carrier==="Geniki"&&data.geniki.record&&!data.geniki.newAfterClose)throw new Error("Geniki already confirmed this date. No newer vouchers are recorded.");
   if(carrier==="Geniki"&&data.geniki.future.length)throw new Error("Some vouchers were prepared for a future pickup. Geniki closes by creation date; finalize this creation date when all parcels are ready for collection.");
   await beginHandover(shop,carrier,date);
   let result;
