@@ -24,7 +24,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   const today=packingToday();
   let selected=null,lines=[],warning="";
   if(current){
-    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
     try{
       const summary=await packingOrderSummary(admin,current.orderId);
       if(!summary||!summary.shippingAddress)throw new Error("Order or shipping address no longer available.");
