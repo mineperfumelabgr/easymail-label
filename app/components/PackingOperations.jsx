@@ -64,11 +64,11 @@ export default function PackingOperations(){
     <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
     <OperationsNav view={page.view}/>
     {page.view==="overview"?<section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Today's overview</h2><span>{page.overview.today}</span></div><div className="po-metrics">
-      <Metric label="Waiting to pack" value={page.overview.waiting+(page.overview.hasMore?"+":"")} description="Unassigned eligible orders"/>
+      <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description="Unassigned eligible orders"/>
       <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting shipment/label review"}/>
       <Metric label="Packed today" value={page.overview.packed} description="Shipping labels verified"/>
       <Metric label="Pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
       <Metric label="Pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
-    </div><small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
+    </div>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
   </main>;
 }
