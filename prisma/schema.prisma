@@ -179,6 +179,7 @@ model CourierShipment {
   preparedBy String?
   pieces Int?
   fulfillmentPlan Json?
+  pickupDate String?
   status String @default("Creating")
   fulfillmentId String?
   createdAt DateTime @default(now())
@@ -214,6 +215,7 @@ model PackingStationPending {
   employeeId String
   carrier   String
   position  Int
+  pickupDate String?
   state     String   @default("queued")
   labels    Json     @default("[]")
   verified  Json     @default("[]")
@@ -239,4 +241,32 @@ model PackingDevice {
   lastPinAttemptAt DateTime?
   createdAt DateTime @default(now())
   @@index([shop, employeeId])
+}
+
+model PackingAudit {
+  id String @id @default(cuid())
+  shop String
+  employeeId String
+  employeeName String
+  sessionId String?
+  orderId String?
+  orderName String?
+  action String
+  carrier String?
+  pickupDate String?
+  details Json?
+  createdAt DateTime @default(now())
+  @@index([shop, createdAt])
+  @@index([shop, sessionId])
+  @@index([shop, orderId])
+  @@unique([shop, sessionId, action])
+}
+
+model PackingHandoverLock {
+  shop String
+  carrier String
+  date String
+  state String
+  updatedAt DateTime @updatedAt
+  @@id([shop, carrier, date])
 }
