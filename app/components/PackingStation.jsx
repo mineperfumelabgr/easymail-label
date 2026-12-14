@@ -88,7 +88,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
-  const productsComplete=allVerified(lines,counts);
+  const productsComplete=allVerified(lines,counts,true);
   const stage=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
   const complete=stage==="shipping"&&!notice?.error;
   const validShipping=["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
@@ -151,7 +151,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       const done=count===line.quantity;
       const manualCount=checks.filter(check=>check.type==="manual"&&check.id===line.id).length;
       const active=activeLine?.id===line.id;
-      return <div key={line.id} className={"ps-item ps-guided-item "+(done?"ps-verified":active?"ps-active-item":"ps-waiting-item")} aria-current={active?"step":undefined}>
+      return <div key={line.id} className={"ps-item ps-guided-item "+(done?(manualCount?"ps-manual-verified":"ps-verified"):active?"ps-active-item":"ps-waiting-item")} aria-current={active?"step":undefined}>
         <div className="ps-guided-row">
           {line.image?<img src={line.image} alt="" width="68" height="68"/>:<div className="ps-placeholder" aria-hidden="true"><PsIcon name="box" size={28}/></div>}
           <div className="ps-product"><small className="ps-line-kicker">{active?"SCAN THIS ITEM NOW":done?(manualCount?"MANUALLY CHECKED":"VERIFIED"):"UP NEXT · "+(i+1)}</small><strong>{line.title}</strong><span>{line.variantTitle||"Default variant"}</span>{!line.codes.length&&<small className="ps-error-text">Missing barcode in Shopify</small>}</div>
