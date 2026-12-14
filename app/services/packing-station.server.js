@@ -19,11 +19,20 @@ export async function packingOrder(admin,id){
   return order;
 }
 
-export async function packingLines(admin,order){
+export async function packingLines(admin,order,{guides=false}={}){
   const ids=[...new Set(order.fulfillmentOrders.nodes.flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
   const byId=new Map();
   for(let i=0;i<ids.length;i+=25){
-    const response=await adminGraphql(admin,`query($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{id product{productType} barcodes(first:20){nodes{value}}}}}`,{ids:ids.slice(i,i+25)});
+    const variables={ids:ids.slice(i,i+25)};
+    const basicQuery=`query($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{id product{productType} barcodes(first:20){nodes{value}}}}}`;
+    let response;
+    if(guides){
+      try{
+        response=await adminGraphql(admin,`query($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{id product{productType main:inCollection(id:"gid://shopify/Collection/656458744156") last:inCollection(id:"gid://shopify/Collection/656458875228")} barcodes(first:20){nodes{value}}}}}`,variables);
+        if(!Array.isArray(response.data?.nodes)||response.errors?.length)response=null;
+      }catch{console.warn("Packing guide collection lookup unavailable; continuing without guide.");}
+    }
+    response ||= await adminGraphql(admin,basicQuery,variables);
     for(const variant of response.data.nodes.filter(Boolean))byId.set(variant.id,variant);
   }
   for(const group of order.fulfillmentOrders.nodes)for(const item of group.lineItems.nodes)if(item.lineItem.variant)item.lineItem.variant=byId.get(item.lineItem.variant.id)||item.lineItem.variant;
