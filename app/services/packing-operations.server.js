@@ -130,11 +130,11 @@ export async function loadOverview(admin,shop){
     db.courierShipment.findMany({where:{...scope(shop),...active,pickupDate:{in:[today,tomorrow]}},select:{pickupDate:true,pieces:true,labels:true,carrier:true}})
   ]);
   const reservedIds=new Set(reserved.map(r=>r.orderId));
-  let waiting=0,after=null,hasMore=false;
-  for(let page=0;page<20;page++){
+  let waiting=0,after=null,hasMore=false,waitingError=null;
+  try{for(let page=0;page<20;page++){
     const {data}=await adminGraphql(admin,`query($after:String){orders(first:50,after:$after,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} shippingAddress{countryCodeV2}}}}`,{after});
     waiting+=data.orders.nodes.filter(o=>!reservedIds.has(o.id)&&!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&["GR","CY","BG"].includes(o.shippingAddress?.countryCodeV2)).length;
     hasMore=data.orders.pageInfo.hasNextPage;if(!hasMore)break;after=data.orders.pageInfo.endCursor;
-  }
-  return {today,tomorrow,waiting,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
+  }}catch(e){waiting=null;hasMore=false;waitingError="Shopify order count unavailable. Open Packing Station or refresh.";}
+  return {today,tomorrow,waiting,waitingError,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
 }
