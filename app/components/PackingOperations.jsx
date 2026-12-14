@@ -21,9 +21,10 @@ export function AuditHistory({entries=[],query="",admin=false}){
     {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
       {check&&<p className={manual.length?"po-warning":"po-good"}>{check.scanned||0} scanned · {manual.length} manual</p>}
       {manual.length>0&&<details><summary>Manual verification details ({manual.length})</summary>{manual.map((m,i)=><p key={i}>{m.title} {m.variantTitle} — {manualReasons[m.reason]||m.reason}</p>)}</details>}
-      {e.action==="assign"&&<p>{e.details?.orders?.length||0} orders · Pickup {e.details?.pickupDate}</p>}
+      {e.action==="assign"&&<details><summary>{e.details?.orders?.length||0} orders · Pickup {e.details?.pickupDate}</summary><p>{e.details?.orders?.join(", ")}</p></details>}
       {e.action==="release_batch"&&<p>{e.details?.count||0} orders returned to unfulfilled</p>}
       {e.details?.voucher&&<p>Voucher: <strong>{e.details.voucher}</strong></p>}
+      {e.action==="completed"&&e.details?.assignedAt&&<small>Elapsed since assignment: {Math.max(0,Math.round((new Date(e.createdAt)-new Date(e.details.assignedAt))/60000))} min (includes queue time)</small>}
       {e.action==="handover"&&<p>{e.details?.number?"List "+e.details.number+" · ":""}{e.details?.orders??"—"} orders · {e.details?.parcels??"—"} parcels</p>}
       {e.action==="handover"&&e.details?.messages?.map((message,i)=><small key={i}>{message}</small>)}
       {!admin&&e.action==="completed"&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>fetcher.submit({intent:"historyReprint",auditId:e.id},{method:"post"})}>Reprint existing label</button>}
@@ -41,10 +42,11 @@ function Handover({handover}){
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
     {fetcher.data?.message&&<p className="ps-feedback ps-success" role="status">{fetcher.data.message}</p>}
     {fetcher.data?.warnings?.length>0&&<div className="ps-feedback ps-error"><strong>ACS reported unprinted vouchers</strong>{fetcher.data.warnings.map(x=><p key={x}>{x}</p>)}</div>}
-    <div className="po-couriers">{cards.map(([name,card,basis,intent])=>{const blocked=card.blocked?.length||card.future?.length||["issuing","review"].includes(card.lock);return <article className="po-courier" key={name}><div className="po-event-head"><h2 style={{color:name==="ACS"?"#af232c":"#174d94"}}>{name}</h2><span>{basis} · {d.date}</span></div>
+    <div className="po-couriers">{cards.map(([name,card,basis,intent])=>{const blocked=card.blocked?.length||card.future?.length||card.warning||["issuing","review"].includes(card.lock);return <article className="po-courier" key={name}><div className="po-event-head"><h2 style={{color:name==="ACS"?"#af232c":"#174d94"}}>{name}</h2><span>{basis} · {d.date}</span></div>
       <div className="po-metrics"><Metric label="Orders / vouchers" value={card.orders} description="Known active records"/><Metric label="Parcels" value={card.parcels} description="Known pieces"/></div>
       {card.last&&<p>Last station handover: {card.last.employeeName} · {formatTime(card.last.createdAt)}</p>}
       {card.record&&<p className="po-good">Geniki confirmed · {formatTime(card.record.finalizedAt)}{card.newAfterClose?" · "+card.newAfterClose+" newer vouchers":""}</p>}
+      {card.warning&&<p className="ps-feedback ps-error">Courier data unavailable: {card.warning}</p>}
       {card.blocked?.length>0&&<div className="ps-feedback ps-error"><strong>Finish shipping label checks first</strong>{card.blocked.map(r=><p key={r.orderName}>{r.orderName} · {r.state}</p>)}</div>}
       {card.future?.length>0&&<div className="ps-feedback ps-info"><strong>Future pickup in this creation day</strong>{card.future.map(r=><p key={r.orderName}>{r.orderName} · {r.pickupDate}</p>)}<p>Geniki closes by creation date. Select this creation date again when every parcel is ready for collection.</p></div>}
       {["issuing","review"].includes(card.lock)&&<p className="ps-feedback ps-error">Previous request needs review in Shopify. Do not send it again before checking.</p>}
