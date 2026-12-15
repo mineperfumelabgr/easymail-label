@@ -17,7 +17,7 @@ function fixture({cancelledAt=null,metadata=null,active=false,claim=true,archive
  const old={id:'old',orderId:archived?'cancelled:old':'gid://shopify/Order/1',sourceOrderId:archived?'gid://shopify/Order/1':null,status:'Cancelled',voucher:'OLD',carrier:'ACS',reference:'old-reference'};
  const calls=[],rows=[old];
  const f={calls,rows,order:{id:'gid://shopify/Order/1',name:'#WB-5050',cancelledAt,displayFulfillmentStatus:'UNFULFILLED',shippingAddress:{name:'Customer',countryCodeV2:'GR'},acs:metadata?{value:metadata}:null,totalOutstandingSet:{shopMoney:{amount:'0'}},tags:[],fulfillments:[],fulfillmentOrders:{nodes:[],pageInfo:{hasNextPage:false}}},
- db:{courierShipment:{findUnique:async()=>archived?null:old,findFirst:async({where})=>where.status==='Cancelled'?old:active?{id:'active',voucher:'ACTIVE'}:null,
+ db:{packingStationPending:{findUnique:async()=>null},courierShipment:{findUnique:async()=>archived?null:old,findFirst:async({where})=>where.status==='Cancelled'?old:active?{id:'active',voucher:'ACTIVE'}:null,
  updateMany:async({data})=>{if(claim)Object.assign(old,data);return {count:claim?1:0};},
  create:async({data})=>{const r={id:'new',...data};rows.push(r);return r;},
  update:async({where,data})=>{const r=rows.find(r=>r.id===where.id);Object.assign(r,data);return r;}}},
