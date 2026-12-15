@@ -140,5 +140,5 @@ export function readyPickupGroups(order){
 }
 export function orderThumbnails(order){
   const lines=order?.lineItems?.nodes||[];
-  return {items:lines.slice(0,3).map(l=>({image:l.image?.url||null,title:l.title,variant:l.variantTitle,quantity:l.quantity})),more:lines.length>3||!!order?.lineItems?.pageInfo?.hasNextPage};
+  return {items:lines.slice(0,4).map(l=>({image:l.image?.url||null,title:l.title,variant:l.variantTitle,quantity:l.quantity})),more:lines.length>4||!!order?.lineItems?.pageInfo?.hasNextPage};
 }
