@@ -415,14 +415,14 @@
 .packing-station .ps-thumb+.ps-thumb{margin-left:-13px}
 .packing-station .ps-thumb img{width:100%;height:100%;object-fit:contain;display:block}
 .packing-station .ps-thumb-more{width:28px;height:34px;margin-left:-7px;display:grid;place-items:center;border:1px solid #d5dde5;background:#e8eef5;color:#30465f;font-weight:800;border-radius:7px;z-index:2}
-.packing-station .ps-pickup-order,.packing-station .ps-pickup-order:hover:not(.ps-selected){background:#e8f7f3;border-color:#94cfc0;border-left-color:#137b69}
-.packing-station .ps-pickup-order.ps-selected{background:#d2f0e7;border-color:#137b69;box-shadow:0 0 0 1px #137b69}
-.packing-station .ps-pickup-chip{background:#d9f4eb;color:#09644f;border:1px solid #81c9b3}
-.packing-station .ps-pickup-strip{background:#145b51;border-color:#2c8877}
-.packing-station .ps-pickup-work{background:#f1faf7;border-color:#a8d7ca}
-.packing-station .ps-pickup-banner{display:flex;gap:12px;align-items:center;padding:13px;border:1px solid #94cfc0;border-radius:10px;background:#dcf4ed;color:#145b51}
+.packing-station .ps-pickup-order,.packing-station .ps-pickup-order:hover:not(.ps-selected){background:#fff7dd;border-color:#dfc47d;border-left-color:#a16a08}
+.packing-station .ps-pickup-order.ps-selected{background:#ffedb9;border-color:#a16a08;box-shadow:0 0 0 1px #a16a08}
+.packing-station .ps-pickup-chip{background:#fff1c5;color:#74500d;border:1px solid #ddbd69}
+.packing-station .ps-pickup-strip{background:#74500d;border-color:#ac8030}
+.packing-station .ps-pickup-work{background:#fffaf0;border-color:#e6d3a0}
+.packing-station .ps-pickup-banner{display:flex;gap:12px;align-items:center;padding:13px;border:1px solid #dfc47d;border-radius:10px;background:#fff1c5;color:#74500d}
 .packing-station .ps-pickup-banner div{display:grid;gap:4px}
-.packing-station .ps-pickup-banner small{color:#145b51}
+.packing-station .ps-pickup-banner small{color:#74500d}
 .packing-station .ps-skip-dialog{position:fixed;inset:0;margin:auto;padding:0;border:1px solid #c7d2df;border-radius:15px;width:min(92vw,460px);max-height:85dvh;overflow:auto;background:white;color:#182332;box-shadow:0 16px 70px #0005}
 .packing-station .ps-skip-dialog::backdrop{background:#17253691;backdrop-filter:blur(2px)}
 .packing-station .ps-skip-modal{padding:20px;display:grid;gap:16px}
@@ -432,7 +432,7 @@
 @media(max-width:600px){.packing-station .ps-order-thumbnails{padding:0 2px}.packing-station .ps-thumb{width:39px;height:48px}.packing-station .ps-thumb+.ps-thumb{margin-left:-10px}.packing-station .ps-thumb-more{width:22px;height:27px}}
 @media(max-width:380px){.packing-station .ps-thumb{width:32px;height:40px}.packing-station .ps-thumb+.ps-thumb{margin-left:-9px}}
 
-.packing-station .ps-queue-pickup,.packing-station .ps-queue-pickup[aria-current=page]{background:#e8f7f3;border-color:#94cfc0;color:#145b51}
-.packing-station .ps-queue-pickup[aria-current=page] .ps-queue-index{background:#137b69;color:white}
+.packing-station .ps-queue-pickup,.packing-station .ps-queue-pickup[aria-current=page]{background:#fff7dd;border-color:#dfc47d;color:#74500d}
+.packing-station .ps-queue-pickup[aria-current=page] .ps-queue-index{background:#a16a08;color:white}
 .packing-station .ps-skip-dialog:not([open]){display:none}
 .packing-station .ps-thumb img{border:0;border-radius:0;background:#fff}
