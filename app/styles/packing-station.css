@@ -431,3 +431,8 @@
 .packing-station .ps-modal-close{min-width:44px;min-height:44px;font-size:23px}
 @media(max-width:600px){.packing-station .ps-order-thumbnails{padding:0 2px}.packing-station .ps-thumb{width:39px;height:48px}.packing-station .ps-thumb+.ps-thumb{margin-left:-10px}.packing-station .ps-thumb-more{width:22px;height:27px}}
 @media(max-width:380px){.packing-station .ps-thumb{width:32px;height:40px}.packing-station .ps-thumb+.ps-thumb{margin-left:-9px}}
+
+.packing-station .ps-queue-pickup,.packing-station .ps-queue-pickup[aria-current=page]{background:#e8f7f3;border-color:#94cfc0;color:#145b51}
+.packing-station .ps-queue-pickup[aria-current=page] .ps-queue-index{background:#137b69;color:white}
+.packing-station .ps-skip-dialog:not([open]){display:none}
+.packing-station .ps-thumb img{border:0;border-radius:0;background:#fff}
