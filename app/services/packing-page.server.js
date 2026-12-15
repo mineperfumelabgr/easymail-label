@@ -10,10 +10,14 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   const p=new URL(request.url).searchParams;
   const country=p.get("country")||"", carrier=p.get("carrier")||"";
   const employeeId=lockedEmployeeId||p.get("employee")||"";
+  // Filter in Shopify BEFORE pagination, not just the current set of 25 orders.
+  const baseSearch="-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)";
+  const search=baseSearch+(carrier===PICKUP?" delivery_method:pick-up":["Shipping","ACS","Geniki"].includes(carrier)?" -delivery_method:pick-up":"");
+
   const [rules,employees,queue,reservations]=await Promise.all([
     rulesFor(shop),
     db.employee.findMany({where:{shop,...(lockedEmployeeId?{id:lockedEmployeeId}:{})},select:{id:true,name:true},orderBy:{name:"asc"}}),
-    withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus displayFinancialStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} lineItems(first:4){pageInfo{hasNextPage} nodes{title variantTitle quantity image{url(transform:{maxWidth:100,maxHeight:100})}}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}} ${fields}}}}`,{after:p.get("after")}),
+    withOrderContacts(admin,fields=>`query($after:String,$search:String!){orders(first:25,after:$after,sortKey:CREATED_AT,query:$search){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus displayFinancialStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} lineItems(first:4){pageInfo{hasNextPage} nodes{title variantTitle quantity image{url(transform:{maxWidth:100,maxHeight:100})}}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}} ${fields}}}}`,{after:p.get("after"),search}),
     packingQueue(admin,shop,employeeId)
   ]);
   const reserved=new Set(reservations.assigned.map(r=>r.orderId));
@@ -24,7 +28,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       if(!delivery||(!pickup&&(isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])))return [];
       if(pickup&&(!["UNFULFILLED","OPEN"].includes(o.displayFulfillmentStatus)||o.fulfillmentOrders.nodes.some(g=>!["CANCELLED","CLOSED","OPEN"].includes(g.status))))return [];
       return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:pickup?(o.customer?.displayName||o.shippingAddress?.name||""):(o.shippingAddress?.name||o.customer?.displayName||""),carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
-    }).filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
+    }).filter(o=>(!country||o.country===country)&&(!carrier||(carrier==="Shipping"?!o.pickup:o.carrier===carrier)));
   const current=reservations.own[0]||null;
   const pending=current&&current.state!=="queued"?current:null;
   const today=packingToday();

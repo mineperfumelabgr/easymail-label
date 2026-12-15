@@ -67,8 +67,18 @@ export default function PackingOperations(){
       <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?"Unassigned eligible orders":page.overview.waitingPickup+" store pickups included"}/>
       <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting completion review"}/>
       <Metric label="Packed today" value={page.overview.packed} description="Shipping labels verified or store pickup ready"/>
-      <Metric label="Store pickups ready today" value={page.overview.readyInStore} description="Customer notified by Shopify"/><Metric label="Courier pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
+      <Metric label="Courier pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
       <Metric label="Courier pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
-    </div>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
+    </div><section className="po-store-pickup" aria-label="Store pickup overview">
+      <div className="ps-section-heading"><div><p className="ps-eyebrow">IN-STORE COLLECTION</p><h2>Store pickup</h2></div><span className="ps-chip ps-pickup-chip">STORE PICKUP</span></div>
+      <div className="po-metrics">
+        <Metric label="To prepare" value={page.overview.storePickup.waiting==null?"—":page.overview.storePickup.waiting+(page.overview.storePickup.hasMore?"+":"")} description="Unassigned orders"/>
+        <Metric label="Assigned" value={page.overview.storePickup.assigned==null?"—":page.overview.storePickup.assigned+(page.overview.storePickup.hasMore?"+":"")} description="In packing queues"/>
+        <Metric label="Ready for pickup" value={page.overview.storePickup.ready==null?"—":page.overview.storePickup.ready+(page.overview.storePickup.hasMore?"+":"")} description="Awaiting customer collection · all dates"/>
+      </div>
+      {page.overview.storePickup.error&&<p className="ps-feedback ps-info">{page.overview.storePickup.error}</p>}
+      <Link className="po-primary-link po-store-link" to="/packing?view=packing&carrier=Pickup">{page.ownCount?"Open my packing queue":"Prepare store pickup orders"} →</Link>
+      <small>Live Shopify status. Collected orders are automatically excluded.</small>
+    </section>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
   </main>;
 }
