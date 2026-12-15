@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines,nextPackingLine,scanGuidedProduct,packingChecklist,manualProduct,verifyPackingChecks,nextPickupDay} from "../app/services/packing-station.js";
+import {scanCode,scanProduct,allVerified,verifyScans,scanLabel,giftSampleCount,remainingLines,nextPackingLine,scanGuidedProduct,packingChecklist,manualProduct,verifyPackingChecks,nextPickupDay,packingDelivery,readyPickupGroups,orderThumbnails,PICKUP} from "../app/services/packing-station.js";
 
 const items=[
   {id:"50",codes:["00123"],quantity:2,variantTitle:"50ml",productType:"EAU DE PARFUM"},
@@ -98,4 +98,30 @@ test("server replay rejects forged checks, wrong order and quantities",()=>{
 test("next pickup day crosses month and year boundaries",()=>{
   assert.equal(nextPickupDay("2026-12-31"),"2027-01-01");
   assert.equal(nextPickupDay("2028-02-28"),"2028-02-29");
+});
+
+test("pickup orders use a separate delivery flow and preserve product checks",()=>{
+  const p={...order([group([line("l1",1)],{id:"fo1",deliveryMethod:{methodType:"PICK_UP"}})]),displayFulfillmentStatus:"UNFULFILLED"};
+  assert.equal(packingDelivery(p),PICKUP);
+  assert.deepEqual(readyPickupGroups(p),[{fulfillmentOrderId:"fo1"}]);
+  const lines=remainingLines(p,{pickup:true});
+  assert.equal(verifyPackingChecks(lines,[{type:"scan",code:"00123"}]).units,1);
+  assert.throws(()=>remainingLines(p),/Review fulfillment/);
+});
+test("reject already prepared, mixed, partial and held pickup orders",()=>{
+  const p={...order([group([line("l1",1)],{id:"fo1",deliveryMethod:{methodType:"PICK_UP"}})]),displayFulfillmentStatus:"UNFULFILLED"};
+  assert.throws(()=>readyPickupGroups({...p,displayFulfillmentStatus:"READY_FOR_PICKUP"}),/already ready/);
+  const mixed={...p,fulfillmentOrders:{...p.fulfillmentOrders,nodes:[...p.fulfillmentOrders.nodes,group([line("l2",1)])]}};
+  assert.equal(packingDelivery(mixed),null);
+  assert.throws(()=>readyPickupGroups(mixed),/mixed/);
+  assert.throws(()=>readyPickupGroups({...p,displayFulfillmentStatus:"PARTIALLY_FULFILLED"}),/partial/);
+  const held={...p,fulfillmentOrders:{...p.fulfillmentOrders,nodes:[{...p.fulfillmentOrders.nodes[0],status:"ON_HOLD"}]}};
+  assert.throws(()=>readyPickupGroups(held),/Review fulfillment/);
+});
+test("thumbnails show up to three order lines and a more indicator",()=>{
+  const nodes=Array.from({length:4},(_,i)=>({title:"Perfume "+i,variantTitle:"20ml",quantity:1,image:{url:"https://cdn.example/"+i}}));
+  assert.equal(orderThumbnails({lineItems:{nodes}}).items.length,3);
+  assert.equal(orderThumbnails({lineItems:{nodes}}).more,true);
+  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,3)}}).more,false);
+  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,3),pageInfo:{hasNextPage:true}}}).more,true);
 });
