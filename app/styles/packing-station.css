@@ -438,14 +438,18 @@
 .packing-station .ps-thumb img{border:0;border-radius:0;background:#fff}
 
 /* Dedicated store-pickup overview and quick order-type tabs. */
-.packing-station .po-store-pickup{display:grid;gap:12px;padding:15px;background:#fff7dd;border:1px solid #dfc47d;border-radius:12px}
-.packing-station .po-store-pickup .ps-eyebrow{color:#74500d}
-.packing-station .po-store-pickup .po-metric{background:#fffdf6;border-color:#e6d3a0}
-.packing-station .po-store-pickup .po-metric strong{color:#74500d}
-.packing-station .po-store-link{background:#74500d;color:#fff}
+.packing-station .po-store-pickup{display:grid;gap:8px;min-width:0}
+.packing-station .po-store-pickup h3{margin:0;color:#74500d;font-size:14px;font-weight:700}
+.packing-station .po-store-pickup .po-metric{background:#fff7dd;border-color:#dfc47d;gap:3px;padding:9px 12px;min-width:0}
+.packing-station .po-store-pickup .po-metric strong{color:#74500d;font-size:24px;line-height:1.15}
+.packing-station .po-store-pickup .po-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.packing-station .po-store-pickup .po-metric small{color:#74500d;font-size:12px;overflow-wrap:anywhere}
+.packing-station .po-store-pickup .po-metric span{font-size:11px;line-height:1.3}
+.packing-station .po-overview .po-start-packing{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:4;display:block;box-shadow:0 3px 14px #17253624;min-height:48px;box-sizing:border-box}
+.packing-station .po-overview{overflow:visible}
 .packing-station .ps-order-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .packing-station .ps-order-tab{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:10px 6px;border:1px solid #cdd7e3;border-radius:9px;background:#fff;color:#30465f;text-decoration:none;text-align:center;font-size:13px;font-weight:700}
 .packing-station .ps-order-tab[aria-current=page]{background:#172536;border-color:#172536;color:#fff}
 .packing-station .ps-order-tab.ps-store-tab{background:#fff7dd;border-color:#dfc47d;color:#74500d}
 .packing-station .ps-order-tab.ps-store-tab[aria-current=page]{background:#ffedb9;border-color:#a16a08;box-shadow:0 0 0 1px #a16a08;color:#74500d}
-@media(max-width:600px){.packing-station .ps-order-tab{font-size:12px;gap:4px;padding:8px 4px}.packing-station .po-store-pickup{padding:10px}}
+@media(max-width:600px){.packing-station .ps-order-tab{font-size:12px;gap:4px;padding:8px 4px}.packing-station .po-store-pickup .po-metric{padding:8px 7px}}
