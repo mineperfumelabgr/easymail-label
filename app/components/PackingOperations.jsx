@@ -13,12 +13,12 @@ function Metric({label,value,description}){
 }
 export function AuditHistory({entries=[],query="",admin=false}){
   const fetcher=useFetcher(),busy=fetcher.state!=="idle";
-  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Operational history</h2><span>Latest 150 matching events</span></div>
+  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Operational history</h2><span>Last 90 days · latest 150 matching events</span></div>
     <Form method="get" className="po-search"><input type="hidden" name="view" value="history"/><input name="q" defaultValue={query} placeholder="Order, voucher or operator" aria-label="Search history"/><button className="ps-secondary">Search</button></Form>
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}{fetcher.data?.message&&<p className="ps-feedback ps-success">{fetcher.data.message}</p>}
     {fetcher.data?.pdf&&<PrintDocuments result={fetcher.data}/>}
     {!entries.length&&<p>No matching recorded operations. History starts when this update is installed.</p>}
-    {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
+    {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:e.details?.pickup?"Ready for store pickup":"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
       {check&&<p className={manual.length?"po-warning":"po-good"}>{check.scanned||0} scanned · {manual.length} manual</p>}
       {manual.length>0&&<details><summary>Manual verification details ({manual.length})</summary>{manual.map((m,i)=><p key={i}>{m.title} {m.variantTitle} — {manualReasons[m.reason]||m.reason}</p>)}</details>}
       {e.action==="assign"&&<details><summary>{e.details?.orders?.length||0} orders · Pickup {e.details?.pickupDate}</summary><p>{e.details?.orders?.join(", ")}</p></details>}
@@ -27,7 +27,7 @@ export function AuditHistory({entries=[],query="",admin=false}){
       {e.action==="completed"&&e.details?.assignedAt&&<small>Elapsed since assignment: {Math.max(0,Math.round((new Date(e.createdAt)-new Date(e.details.assignedAt))/60000))} min (includes queue time)</small>}
       {e.action==="handover"&&<p>{e.details?.number?"List "+e.details.number+" · ":""}{e.details?.orders??"—"} orders · {e.details?.parcels??"—"} parcels</p>}
       {e.action==="handover"&&e.details?.messages?.map((message,i)=><small key={i}>{message}</small>)}
-      {!admin&&e.action==="completed"&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>fetcher.submit({intent:"historyReprint",auditId:e.id},{method:"post"})}>Reprint existing label</button>}
+      {!admin&&e.action==="completed"&&!e.details?.pickup&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>fetcher.submit({intent:"historyReprint",auditId:e.id},{method:"post"})}>Reprint existing label</button>}
     </article>})}
   </section>;
 }
@@ -64,11 +64,11 @@ export default function PackingOperations(){
     <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
     <OperationsNav view={page.view}/>
     {page.view==="overview"?<section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Today's overview</h2><span>{page.overview.today}</span></div><div className="po-metrics">
-      <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description="Unassigned eligible orders"/>
-      <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting shipment/label review"}/>
+      <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?"Unassigned eligible orders":page.overview.waitingPickup+" store pickups included"}/>
+      <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting completion review"}/>
       <Metric label="Packed today" value={page.overview.packed} description="Shipping labels verified"/>
-      <Metric label="Pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
-      <Metric label="Pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
+      <Metric label="Store pickups ready today" value={page.overview.readyInStore} description="Customer notified by Shopify"/><Metric label="Courier pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
+      <Metric label="Courier pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
     </div>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
   </main>;
 }
