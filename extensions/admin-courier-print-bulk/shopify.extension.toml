@@ -1,0 +1,10 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Courier Label · Print selected vouchers"
+handle = "admin-courier-print-bulk"
+type = "ui_extension"
+
+[[extensions.targeting]]
+target = "admin.order-index.selection-print-action.render"
+module = "./src/Print.tsx"

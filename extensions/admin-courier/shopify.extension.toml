@@ -6,6 +6,3 @@ type = "ui_extension"
 [[extensions.targeting]]
 target = "admin.order-details.action.render"
 module = "./src/Action.tsx"
-[[extensions.targeting]]
-target = "admin.order-index.selection-action.render"
-module = "./src/Action.tsx"

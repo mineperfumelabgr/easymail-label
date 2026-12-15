@@ -1,0 +1,10 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Courier Label · Manage selected vouchers"
+handle = "admin-courier-bulk"
+type = "ui_extension"
+
+[[extensions.targeting]]
+target = "admin.order-index.selection-action.render"
+module = "./src/Action.tsx"
