@@ -7,19 +7,19 @@ import {batchPickupDate} from "./batch-pickup-date";
 import {genikiLive,genikiSandbox,isCourierTestShop} from "./geniki.server";
 import {extractPdfBytesFromAcsResponse,printAcsVoucher} from "./acs.server";
 import {isPosOrder,isStorePickup} from "./order-display";
-import {remainingLines,verifyPackingChecks,giftSampleCount,scanLabel,scanCode} from "./packing-station";
+import {remainingLines,verifyPackingChecks,giftSampleCount,scanLabel,scanCode,PICKUP,packingDelivery,readyPickupGroups} from "./packing-station";
 import {PDFDocument} from "pdf-lib";
 
 export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 
-export async function packingOrder(admin,id){
-  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}}`,{id});
+export async function packingOrder(admin,id,{allowPickup=false}={}){
+  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{id status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity totalQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}}`,{id});
   const order=data.order;
-  if(!order||order.cancelledAt||isPosOrder(order)||isStorePickup(order))throw new Error("Cancelled, pickup or unavailable order.");
+  if(!order||order.cancelledAt||isPosOrder(order)||(!allowPickup&&isStorePickup(order)))throw new Error("Cancelled, pickup or unavailable order.");
   return order;
 }
 
-export async function packingLines(admin,order,{guides=false}={}){
+export async function packingLines(admin,order,{guides=false,pickup=false}={}){
   const ids=[...new Set(order.fulfillmentOrders.nodes.flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
   const byId=new Map();
   for(let i=0;i<ids.length;i+=25){
@@ -36,7 +36,7 @@ export async function packingLines(admin,order,{guides=false}={}){
     for(const variant of response.data.nodes.filter(Boolean))byId.set(variant.id,variant);
   }
   for(const group of order.fulfillmentOrders.nodes)for(const item of group.lineItems.nodes)if(item.lineItem.variant)item.lineItem.variant=byId.get(item.lineItem.variant.id)||item.lineItem.variant;
-  return remainingLines(order);
+  return remainingLines(order,{pickup});
 }
 
 const environmentFor=(shop,order)=>order.test||isCourierTestShop(shop)?"test":"live";
@@ -113,10 +113,14 @@ export async function packingAction(admin,shop,f){
     const rows=[];
     for(const id of ids){
       const o=await packingOrderSummary(admin,id);
-      if(!o||!matchesFulfillmentScope(o,"unfulfilled")||isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("An order is no longer eligible. Refresh the list.");
-      const details=await packingOrder(admin,id);
+      if(!o||!matchesFulfillmentScope(o,"unfulfilled"))throw new Error("An order is no longer eligible. Refresh the list.");
+      const details=await packingOrder(admin,id,{allowPickup:true});
+      const delivery=packingDelivery(details);
+      if(!delivery)throw new Error("Mixed or unavailable delivery groups. Review in Shopify.");
+      if(delivery===PICKUP)readyPickupGroups(details);
+      else if(isStorePickup(details)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("Shipping address unavailable. Refresh the list.");
       if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Prepare Orders.");
-      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:rules[o.shippingAddress.countryCodeV2],position:rows.length,pickupDate});
+      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:delivery===PICKUP?PICKUP:rules[o.shippingAddress.countryCodeV2],position:rows.length,pickupDate:delivery===PICKUP?null:pickupDate});
     }
     try{
       await db.$transaction(async tx=>{
@@ -149,17 +153,50 @@ export async function packingAction(admin,shop,f){
     console.info("PACKING_RELEASE_BATCH",{shop,employeeId,releasedCount:result.releasedCount});
     return result;
   }
+  async function finishPickup(pending){
+    await db.$transaction(async tx=>{
+      const deleted=await tx.packingStationPending.deleteMany({where:{shop,id:pending.id,employeeId,carrier:PICKUP,state:{in:["issuing","review"]}}});
+      if(!deleted.count)throw new Error("Pickup session changed. Refresh.");
+      await tx.packingAudit.create({data:audit(pending,"completed",{pickup:true,assignedAt:pending.createdAt.toISOString()})});
+    });
+    return {completed:true,pickupReady:true,orderId:pending.orderId};
+  }
   if(intent==="complete"){
     const id=String(f.get("orderId")||"");
     const carrier=String(f.get("carrier")||"");
+    const pending=await first();
+    if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
+    if(pending.carrier===PICKUP){
+      if(carrier!==PICKUP)throw new Error("Pickup orders cannot receive a courier voucher.");
+      const order=await packingOrder(admin,id,{allowPickup:true});
+      const groups=readyPickupGroups(order);
+      if(order.acs?.value||await shipmentFor(shop,order))throw new Error("A courier request already exists. Review in Shopify.");
+      const lines=await packingLines(admin,order,{pickup:true});
+      let checks;try{checks=JSON.parse(String(f.get("checks")||"[]"));}catch{throw new Error("Invalid product checks.");}
+      const checked=verifyPackingChecks(lines,checks);
+      if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload.");
+      if(Number(f.get("samples")||0)!==giftSampleCount(lines)||f.get("wishes")!=="yes")throw new Error("Confirm samples and wishes card before marking ready.");
+      await db.$transaction(async tx=>{
+        const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued",carrier:PICKUP},data:{state:"issuing",pickupDate:null}});
+        if(!claimed.count)throw new Error("Pickup already being processed.");
+        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
+      });
+      try{
+        // Shopify sends the native Ready for Pickup notification. Never create a fulfillment or voucher here.
+        const {data}=await adminGraphql(admin,`mutation($input:FulfillmentOrderLineItemsPreparedForPickupInput!){fulfillmentOrderLineItemsPreparedForPickup(input:$input){userErrors{field message}}}`,{input:{lineItemsByFulfillmentOrder:groups}});
+        const errors=data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors;
+        if(!Array.isArray(errors)||errors.length)throw new Error(errors?.map(e=>e.message).join(" · ")||"Pickup response uncertain.");
+        const confirmed=await packingOrder(admin,id,{allowPickup:true});
+        if(!["READY_FOR_PICKUP","FULFILLED"].includes(confirmed.displayFulfillmentStatus))throw new Error("Shopify has not yet confirmed Ready for pickup.");
+        return await finishPickup(pending);
+      }catch(e){await db.packingStationPending.updateMany({where:{shop,id:pending.id,state:"issuing"},data:{state:"review",message:String(e.message).slice(0,1000)}});return {error:e.message};}
+    }
     const pieces=Number(f.get("pieces")),weight=Number(f.get("weight"));
     const mode=String(f.get("cod")||"");
     if(!/^gid:\/\/shopify\/Order\/\d+$/.test(id)||!["ACS","Geniki"].includes(carrier)||!Number.isInteger(pieces)||pieces<1||pieces>5||!Number.isFinite(weight)||weight<=0||!["auto","yes","no"].includes(mode))throw new Error("Review shipment settings.");
     if(mode==="yes"&&!String(f.get("amount")||"").trim())throw new Error("Enter COD amount.");
     const pickupDate=batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
     const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
-    const pending=await first();
-    if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
     const order=await packingOrder(admin,id);
     if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Prepare Orders.");
     if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Prepare Orders.");
@@ -193,6 +230,12 @@ export async function packingAction(admin,shop,f){
   }
   const pending=await first();
   if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
+  if(pending.carrier===PICKUP){
+    if(intent!=="recover"||!["issuing","review"].includes(pending.state))throw new Error("Review pickup in Shopify. No courier operation is allowed.");
+    const order=await packingOrder(admin,pending.orderId,{allowPickup:true});
+    if(!["READY_FOR_PICKUP","FULFILLED"].includes(order.displayFulfillmentStatus))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
+    return finishPickup(pending);
+  }
   if(intent==="recover"){
     if(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()<120000)throw new Error("Voucher request is still in progress. Do not retry it.");
     if(!["issuing","review"].includes(pending.state))throw new Error("Use Reprint shipping label.");
