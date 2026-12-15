@@ -3,12 +3,12 @@ export function scanCode(value) {
   return String(value ?? "").trim();
 }
 
-export function remainingLines(order) {
+export function remainingLines(order,{pickup=false}={}) {
   if (!order || order.cancelledAt || order.sourceName === "pos") throw new Error("Order is not eligible.");
   const groups = order.fulfillmentOrders;
   if (groups.pageInfo.hasNextPage) throw new Error("Too many fulfillment groups. Use Prepare Orders.");
   const active = groups.nodes.filter(g => g.lineItems.nodes.some(i => i.remainingQuantity > 0) || g.lineItems.pageInfo.hasNextPage);
-  if (!active.length || active.some(g => !["OPEN","IN_PROGRESS"].includes(g.status) || g.deliveryMethod?.methodType === "PICK_UP" || g.lineItems.pageInfo.hasNextPage))
+  if (!active.length || active.some(g => !["OPEN","IN_PROGRESS"].includes(g.status) || (pickup ? g.deliveryMethod?.methodType !== "PICK_UP" : g.deliveryMethod?.methodType === "PICK_UP") || g.lineItems.pageInfo.hasNextPage))
     throw new Error("Review fulfillment status and delivery method in Prepare Orders.");
   if (new Set(active.map(g => g.assignedLocation?.location?.id)).size !== 1) throw new Error("Multiple fulfillment locations. Use Prepare Orders.");
   const byVariant = new Map();
@@ -118,4 +118,27 @@ export function nextPickupDay(today){
   const date=new Date(today+"T12:00:00Z");
   date.setUTCDate(date.getUTCDate()+1);
   return date.toISOString().slice(0,10);
+}
+
+export const PICKUP="Pickup";
+export function packingDelivery(order){
+  const groups=order?.fulfillmentOrders;
+  if(!groups||groups.pageInfo?.hasNextPage)return null;
+  const active=groups.nodes.filter(g=>!["CANCELLED","CLOSED"].includes(g.status)&&(!g.lineItems||g.lineItems.pageInfo?.hasNextPage||g.lineItems.nodes.some(i=>i.remainingQuantity>0)));
+  if(!active.length)return null;
+  const pickup=active.filter(g=>g.deliveryMethod?.methodType==="PICK_UP");
+  if(pickup.length)return pickup.length===active.length?PICKUP:null;
+  return "Shipping";
+}
+export function readyPickupGroups(order){
+  if(order?.displayFulfillmentStatus==="READY_FOR_PICKUP")throw new Error("Order is already ready for pickup.");
+  if(!["UNFULFILLED","OPEN","IN_PROGRESS"].includes(order?.displayFulfillmentStatus)||packingDelivery(order)!==PICKUP)throw new Error("Review mixed, partial or already prepared pickup orders in Shopify.");
+  remainingLines(order,{pickup:true});
+  const groups=order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0));
+  if(groups.some(g=>g.status!=="OPEN"||!g.id||g.lineItems.nodes.some(i=>i.totalQuantity!=null&&i.remainingQuantity!==i.totalQuantity)))throw new Error("Pickup is already in progress or partially prepared. Review in Shopify.");
+  return groups.map(g=>({fulfillmentOrderId:g.id}));
+}
+export function orderThumbnails(order){
+  const lines=order?.lineItems?.nodes||[];
+  return {items:lines.slice(0,3).map(l=>({image:l.image?.url||null,title:l.title,variant:l.variantTitle,quantity:l.quantity})),more:lines.length>3||!!order?.lineItems?.pageInfo?.hasNextPage};
 }

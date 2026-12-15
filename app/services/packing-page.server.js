@@ -4,6 +4,7 @@ import { rulesFor } from "../services/courier-workspace.server";
 import { withOrderContacts } from "../services/shopify-order-details.server";
 import { isPosOrder, isStorePickup, matchesFulfillmentScope } from "../services/order-display";
 import { orderCod } from "../services/order-cod";
+import {PICKUP,packingDelivery,readyPickupGroups,orderThumbnails} from "./packing-station";
 
 export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) {
   const p=new URL(request.url).searchParams;
@@ -12,28 +13,34 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   const [rules,employees,queue,reservations]=await Promise.all([
     rulesFor(shop),
     db.employee.findMany({where:{shop,...(lockedEmployeeId?{id:lockedEmployeeId}:{})},select:{id:true,name:true},orderBy:{name:"asc"}}),
-    withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus displayFinancialStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields}}}}`,{after:p.get("after")}),
+    withOrderContacts(admin,fields=>`query($after:String){orders(first:25,after:$after,sortKey:CREATED_AT,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id name note sourceName cancelledAt test displayFulfillmentStatus displayFinancialStatus shippingLine{deliveryCategory} tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} lineItems(first:4){pageInfo{hasNextPage} nodes{title variantTitle quantity image{url(transform:{maxWidth:100,maxHeight:100})}}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}} ${fields}}}}`,{after:p.get("after")}),
     packingQueue(admin,shop,employeeId)
   ]);
   const reserved=new Set(reservations.assigned.map(r=>r.orderId));
-  const orders=queue.data.orders.nodes.filter(o=>!reserved.has(o.id)).filter(o=>!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&o.shippingAddress)
-    .map(o=>({id:o.id,name:o.name,country:o.shippingAddress.countryCodeV2,recipient:o.shippingAddress.name,carrier:rules[o.shippingAddress.countryCodeV2]||"",cod:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[]}))
-    .filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
+  const orders=queue.data.orders.nodes.filter(o=>!reserved.has(o.id)&&!isPosOrder(o)&&matchesFulfillmentScope(o,"unfulfilled"))
+    .flatMap(o=>{
+      const delivery=packingDelivery(o);
+      const pickup=delivery===PICKUP;
+      if(!delivery||(!pickup&&(isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])))return [];
+      if(pickup&&(!["UNFULFILLED","OPEN"].includes(o.displayFulfillmentStatus)||o.fulfillmentOrders.nodes.some(g=>!["CANCELLED","CLOSED","OPEN"].includes(g.status))))return [];
+      return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:pickup?(o.customer?.displayName||o.shippingAddress?.name||""):(o.shippingAddress?.name||o.customer?.displayName||""),carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
+    }).filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
   const current=reservations.own[0]||null;
   const pending=current&&current.state!=="queued"?current:null;
   const today=packingToday();
   let selected=null,lines=[],warning="";
   if(current){
-    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,pickup:current.carrier===PICKUP,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
     try{
       const summary=await packingOrderSummary(admin,current.orderId);
-      if(!summary||!summary.shippingAddress)throw new Error("Order or shipping address no longer available.");
-      Object.assign(selected,{country:summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress.name,customerName:summary.customer?.displayName||summary.shippingAddress.name||"",cod:orderCod(summary),financialStatus:summary.displayFinancialStatus,test:summary.test,note:summary.note||"",tags:summary.tags||[]});
+      if(!summary||(!selected.pickup&&!summary.shippingAddress))throw new Error("Order or shipping address no longer available.");
+      Object.assign(selected,{country:selected.pickup?"GR":summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress?.name||summary.customer?.displayName||"",customerName:summary.customer?.displayName||summary.shippingAddress?.name||"",cod:selected.pickup?{enabled:false,amount:0}:orderCod(summary),financialStatus:summary.displayFinancialStatus,test:summary.test,note:summary.note||"",tags:summary.tags||[]});
       if(!pending){
-        const order=await packingOrder(admin,current.orderId);
+        const order=await packingOrder(admin,current.orderId,{allowPickup:selected.pickup});
+        if(selected.pickup)readyPickupGroups(order);
         selected.note=order.note||"";selected.tags=order.tags||[];
-        lines=await packingLines(admin,order,{guides:true});
-      }else{
+        lines=await packingLines(admin,order,{guides:true,pickup:selected.pickup});
+      }else if(!selected.pickup){
         const shipment=await db.courierShipment.findFirst({where:{shop,OR:[{orderId:current.orderId},{sourceOrderId:current.orderId}],carrier:current.carrier,status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"},select:{codAmount:true,voucher:true}});
         if(shipment?.voucher&&shipment.codAmount!=null)selected.cod={...selected.cod,enabled:Number(shipment.codAmount)>0,amount:Number(shipment.codAmount)};
       }

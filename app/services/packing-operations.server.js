@@ -6,8 +6,9 @@ import {finalizeGenikiDay,validHandoverDate} from "./geniki-handover.server";
 import {isCourierTestShop} from "./geniki.server";
 import {packingToday,labelPdf} from "./packing-station.server";
 import {isPosOrder,isStorePickup,matchesFulfillmentScope} from "./order-display";
-import {nextPickupDay} from "./packing-station";
+import {nextPickupDay,PICKUP,packingDelivery} from "./packing-station";
 
+const historyCutoff=()=>new Date(Date.now()-90*86400000);
 const athensDay=date=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(date));
 const validDay=date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date+"T12:00:00Z"))&&new Date(date+"T12:00:00Z").toISOString().slice(0,10)===date;
 const dateRange=date=>{const noon=Date.parse(date+"T12:00:00Z");return {gte:new Date(noon-36*3600000),lt:new Date(noon+36*3600000)}};
@@ -69,8 +70,8 @@ export async function operationsAction(admin,identity,form){
   const shop=identity.shop,intent=String(form.get("intent")||""),date=String(form.get("date")||"");
   if(intent==="historyReprint"){
     const id=String(form.get("auditId")||"");
-    const entry=await db.packingAudit.findFirst({where:{shop,id,action:"completed"}});
-    if(!entry)throw new Error("Completed packing record not found.");
+    const entry=await db.packingAudit.findFirst({where:{shop,id,action:"completed",createdAt:{gte:historyCutoff()}}});
+    if(!entry||entry.details?.pickup)throw new Error("No printable shipping label for this history record.");
     const row=await db.courierShipment.findFirst({where:{...scope(shop),...active,id:String(entry.details?.shipmentId||""),voucher:entry.details?.voucher||"invalid"}});
     if(!row)throw new Error("Voucher is no longer active. Ask your administrator to review it.");
     const pdf=await labelPdf(row);
@@ -117,7 +118,7 @@ export async function operationsAction(admin,identity,form){
 }
 export async function loadHistory(shop,query=""){
   const q=String(query||"").trim().slice(0,100);
-  const entries=await db.packingAudit.findMany({where:{shop,...(q?{OR:[{orderName:{contains:q,mode:"insensitive"}},{details:{path:["voucher"],string_contains:q}},{employeeName:{contains:q,mode:"insensitive"}}]}:{})},orderBy:{createdAt:"desc"},take:150});
+  const entries=await db.packingAudit.findMany({where:{shop,createdAt:{gte:historyCutoff()},...(q?{OR:[{orderName:{contains:q,mode:"insensitive"}},{details:{path:["voucher"],string_contains:q}},{employeeName:{contains:q,mode:"insensitive"}}]}:{})},orderBy:{createdAt:"desc"},take:150});
   // Enrich completion with the persisted per-item exceptions and the current voucher state.
   const sessionIds=[...new Set(entries.filter(e=>e.action==="completed"&&e.sessionId).map(e=>e.sessionId))];
   const checks=await db.packingAudit.findMany({where:{shop,sessionId:{in:sessionIds},action:"product_check"},select:{sessionId:true,details:true,createdAt:true}});
@@ -127,16 +128,21 @@ export async function loadHistory(shop,query=""){
 export async function loadOverview(admin,shop){
   const today=packingToday(),tomorrow=nextPickupDay(today);
   const [reserved,packedRows,shipments]=await Promise.all([
-    db.packingStationPending.findMany({where:{shop},select:{orderId:true,state:true,pickupDate:true}}),
+    db.packingStationPending.findMany({where:{shop},select:{orderId:true,state:true,pickupDate:true,carrier:true}}),
     db.packingAudit.findMany({where:{shop,action:"completed",createdAt:dateRange(today)},select:{createdAt:true,details:true}}),
     db.courierShipment.findMany({where:{...scope(shop),...active,pickupDate:{in:[today,tomorrow]}},select:{pickupDate:true,pieces:true,labels:true,carrier:true}})
   ]);
   const reservedIds=new Set(reserved.map(r=>r.orderId));
-  let waiting=0,after=null,hasMore=false,waitingError=null;
+  let waiting=0,waitingPickup=0,after=null,hasMore=false,waitingError=null;
   try{for(let page=0;page<20;page++){
-    const {data}=await adminGraphql(admin,`query($after:String){orders(first:50,after:$after,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} shippingAddress{countryCodeV2}}}}`,{after});
-    waiting+=data.orders.nodes.filter(o=>!reservedIds.has(o.id)&&!isPosOrder(o)&&!isStorePickup(o)&&matchesFulfillmentScope(o,"unfulfilled")&&["GR","CY","BG"].includes(o.shippingAddress?.countryCodeV2)).length;
+    const {data}=await adminGraphql(admin,`query($after:String){orders(first:50,after:$after,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} shippingAddress{countryCodeV2} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}}}}}`,{after});
+    for(const o of data.orders.nodes){
+      if(reservedIds.has(o.id)||isPosOrder(o)||!matchesFulfillmentScope(o,"unfulfilled"))continue;
+      const delivery=packingDelivery(o);
+      if(delivery===PICKUP&&["UNFULFILLED","OPEN"].includes(o.displayFulfillmentStatus)&&o.fulfillmentOrders.nodes.every(g=>["CANCELLED","CLOSED","OPEN"].includes(g.status))){waitingPickup++;waiting++;}
+      else if(delivery==="Shipping"&&!isStorePickup(o)&&["GR","CY","BG"].includes(o.shippingAddress?.countryCodeV2))waiting++;
+    }
     hasMore=data.orders.pageInfo.hasNextPage;if(!hasMore)break;after=data.orders.pageInfo.endCursor;
-  }}catch(e){waiting=null;hasMore=false;waitingError="Shopify order count unavailable. Open Packing Station or refresh.";}
-  return {today,tomorrow,waiting,waitingError,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
+  }}catch(e){waiting=null;waitingPickup=null;hasMore=false;waitingError="Shopify order count unavailable. Open Packing Station or refresh.";}
+  return {today,tomorrow,waiting,waitingPickup,readyInStore:packedRows.filter(r=>r.details?.pickup&&athensDay(r.createdAt)===today).length,waitingError,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
 }
