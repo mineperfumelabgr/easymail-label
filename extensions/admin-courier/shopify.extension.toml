@@ -1,6 +1,6 @@
 api_version = "2026-10"
 [[extensions]]
-name = "Courier Label · Manage vouchers"
+name = "Courier Label · Voucher actions"
 handle = "admin-courier"
 type = "ui_extension"
 [[extensions.targeting]]

@@ -2,9 +2,11 @@
 
 Four UI extensions (one target each) add native actions on order details and selected orders (up to 50). No packing-slip action and no manual tracking refresh are included.
 
-## Manage vouchers
+## Voucher actions
 
 `admin-courier` (single order) and `admin-courier-bulk` (selected orders) open a native modal for creation, cancellation, replacement and additional vouchers. Geniki customer return coupons are available for one order, using the existing return-coupon service; this does not create Shopify returns or refunds.
+
+Bulk orders start collapsed, with a shipping/voucher summary and an explicit Show details control. A single order starts expanded. The batch pickup calendar is collapsed until Change pickup date is selected. Multiple vouchers or fulfillments require an explicit choice before cancellation, replacement or additional-voucher submission.
 
 The preview reads the existing courier rules and employee records. Employee selection is required for new shipments. Per-order controls cover courier, parcels, weight, COD and pickup date, with a common batch pickup date and employee. Store pickup orders are excluded initially and require an explicit inclusion. Orders reserved by Packing Station cannot be changed through these actions.
 
@@ -12,7 +14,7 @@ Select the exact existing voucher for cancellation/replacement, and the active S
 
 Each selected order is submitted separately. One error does not abort later orders. Results stay visible. Review/retry selects unsuccessful orders only and retains their UUIDs. Ambiguous carrier requests remain subject to the existing reconciliation guards; retrying never automatically creates a fresh operation UUID.
 
-## Print vouchers
+## Reprint vouchers
 
 `admin-courier-print` (single order) and `admin-courier-print-bulk` (selected orders) appear in the Print menu for individual orders and bulk selections. It allows explicitly choosing one or more existing vouchers, including return coupons, up to 50 records per preview. All parcel pages for each record are merged into one PDF. This authenticated, non-cached read route never issues vouchers or changes fulfillment.
 

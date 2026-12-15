@@ -1,7 +1,7 @@
 api_version = "2026-10"
 
 [[extensions]]
-name = "Courier Label · Print selected vouchers"
+name = "Courier Label · Reprint selected vouchers"
 handle = "admin-courier-print-bulk"
 type = "ui_extension"
 

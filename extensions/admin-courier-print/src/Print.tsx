@@ -14,7 +14,7 @@ function Print(){
   ]));
   return <s-admin-print-action src={src}>
     {error&&<s-banner tone="critical">{error}</s-banner>}
-    {!data&&!error&&<s-spinner accessibilityLabel="Loading vouchers"/>}
+    {!data&&!error&&<s-spinner accessibilityLabel="Loading saved vouchers"/>}
     {data?.orders.map(order=><s-section key={order.id} heading={order.name}>
       {order.shipments.filter(s=>s.active).map(s=><s-stack key={s.id} direction="block" gap="small">
         <s-checkbox label={`${s.carrier} · ${s.voucher}`} checked={Boolean(selection[s.id])} onChange={e=>choose(s.id,e.currentTarget.checked)}/>
@@ -22,7 +22,7 @@ function Print(){
       </s-stack>)}
       {!order.shipments.some(s=>s.active)&&<s-paragraph>No active vouchers available.</s-paragraph>}
     </s-section>)}
-    <s-button disabled={!chosen.length||chosen.length>50} onClick={()=>setSrc('/api/admin-courier-print?'+new URLSearchParams({selection:JSON.stringify(chosen)}))}>Preview {chosen.length} selected vouchers</s-button>
-    <s-paragraph>Select up to 50 saved vouchers. All parcel labels are included. No new shipment, fulfillment, return or refund is created.</s-paragraph>
+    <s-button disabled={!chosen.length||chosen.length>50} onClick={()=>setSrc('/api/admin-courier-print?'+new URLSearchParams({selection:JSON.stringify(chosen)}))}>Preview {chosen.length} vouchers to reprint</s-button>
+    <s-paragraph>Reprint only: select up to 50 existing vouchers. All parcel labels are included. This action never creates a new voucher.</s-paragraph>
   </s-admin-print-action>;
 }
