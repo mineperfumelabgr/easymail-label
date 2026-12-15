@@ -118,10 +118,10 @@ test("reject already prepared, mixed, partial and held pickup orders",()=>{
   const held={...p,fulfillmentOrders:{...p.fulfillmentOrders,nodes:[{...p.fulfillmentOrders.nodes[0],status:"ON_HOLD"}]}};
   assert.throws(()=>readyPickupGroups(held),/Review fulfillment/);
 });
-test("thumbnails show up to three order lines and a more indicator",()=>{
-  const nodes=Array.from({length:4},(_,i)=>({title:"Perfume "+i,variantTitle:"20ml",quantity:1,image:{url:"https://cdn.example/"+i}}));
-  assert.equal(orderThumbnails({lineItems:{nodes}}).items.length,3);
+test("thumbnails show up to four order lines and a more indicator",()=>{
+  const nodes=Array.from({length:5},(_,i)=>({title:"Perfume "+i,variantTitle:"20ml",quantity:1,image:{url:"https://cdn.example/"+i}}));
+  assert.equal(orderThumbnails({lineItems:{nodes}}).items.length,4);
   assert.equal(orderThumbnails({lineItems:{nodes}}).more,true);
-  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,3)}}).more,false);
-  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,3),pageInfo:{hasNextPage:true}}}).more,true);
+  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,4)}}).more,false);
+  assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,4),pageInfo:{hasNextPage:true}}}).more,true);
 });
