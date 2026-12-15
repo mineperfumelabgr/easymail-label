@@ -125,6 +125,24 @@ export async function loadHistory(shop,query=""){
   const map=new Map(checks.map(e=>[e.sessionId,e]));
   return entries.map(e=>({...e,productCheck:e.action==="completed"?map.get(e.sessionId)||null:null}));
 }
+async function storePickupSummary(admin,reservedIds){
+  // Live Shopify state, including orders prepared outside the Packing Station and on previous days.
+  const search="delivery_method:pick-up -status:cancelled -source_name:pos -fulfillment_status:fulfilled";
+  let after=null,waiting=0,assigned=0,ready=0,hasMore=false;
+  try{
+    for(let page=0;page<20;page++){
+      const {data}=await adminGraphql(admin,`query($after:String,$search:String!){orders(first:50,after:$after,query:$search){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}}}}}`,{after,search});
+      for(const o of data.orders.nodes){
+        if(o.cancelledAt||isPosOrder(o)||packingDelivery(o)!==PICKUP)continue;
+        if(o.displayFulfillmentStatus==="READY_FOR_PICKUP"){ready++;continue;}
+        if(!["UNFULFILLED","OPEN"].includes(o.displayFulfillmentStatus)||o.fulfillmentOrders.nodes.some(g=>!["CANCELLED","CLOSED","OPEN"].includes(g.status)))continue;
+        if(reservedIds.has(o.id))assigned++;else waiting++;
+      }
+      hasMore=data.orders.pageInfo.hasNextPage;if(!hasMore)break;after=data.orders.pageInfo.endCursor;
+    }
+    return {waiting,assigned,ready,hasMore};
+  }catch(e){console.warn("STORE_PICKUP_OVERVIEW",e.message);return {waiting:null,assigned:null,ready:null,hasMore:false,error:"Store pickup counts unavailable. Refresh to try again."};}
+}
 export async function loadOverview(admin,shop){
   const today=packingToday(),tomorrow=nextPickupDay(today);
   const [reserved,packedRows,shipments]=await Promise.all([
@@ -133,6 +151,7 @@ export async function loadOverview(admin,shop){
     db.courierShipment.findMany({where:{...scope(shop),...active,pickupDate:{in:[today,tomorrow]}},select:{pickupDate:true,pieces:true,labels:true,carrier:true}})
   ]);
   const reservedIds=new Set(reserved.map(r=>r.orderId));
+  const storePickupPromise=storePickupSummary(admin,reservedIds);
   let waiting=0,waitingPickup=0,after=null,hasMore=false,waitingError=null;
   try{for(let page=0;page<20;page++){
     const {data}=await adminGraphql(admin,`query($after:String){orders(first:50,after:$after,query:"-source_name:pos -status:cancelled (fulfillment_status:unfulfilled OR fulfillment_status:partial OR fulfillment_status:unshipped)"){pageInfo{hasNextPage endCursor} nodes{id sourceName cancelledAt displayFulfillmentStatus shippingLine{deliveryCategory} shippingAddress{countryCodeV2} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{status deliveryMethod{methodType}}}}}}`,{after});
@@ -144,5 +163,5 @@ export async function loadOverview(admin,shop){
     }
     hasMore=data.orders.pageInfo.hasNextPage;if(!hasMore)break;after=data.orders.pageInfo.endCursor;
   }}catch(e){waiting=null;waitingPickup=null;hasMore=false;waitingError="Shopify order count unavailable. Open Packing Station or refresh.";}
-  return {today,tomorrow,waiting,waitingPickup,readyInStore:packedRows.filter(r=>r.details?.pickup&&athensDay(r.createdAt)===today).length,waitingError,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
+  return {today,tomorrow,storePickup:await storePickupPromise,waiting,waitingPickup,readyInStore:packedRows.filter(r=>r.details?.pickup&&athensDay(r.createdAt)===today).length,waitingError,hasMore,assigned:reserved.length,awaitingLabel:reserved.filter(r=>r.state!=="queued").length,packed:packedRows.filter(r=>athensDay(r.createdAt)===today).length,pickupToday:stats(shipments.filter(r=>r.pickupDate===today)),pickupTomorrow:stats(shipments.filter(r=>r.pickupDate===tomorrow))};
 }
