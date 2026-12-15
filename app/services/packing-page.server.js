@@ -23,7 +23,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       const pickup=delivery===PICKUP;
       if(!delivery||(!pickup&&(isStorePickup(o)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])))return [];
       if(pickup&&(!["UNFULFILLED","OPEN"].includes(o.displayFulfillmentStatus)||o.fulfillmentOrders.nodes.some(g=>!["CANCELLED","CLOSED","OPEN"].includes(g.status))))return [];
-      return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:o.customer?.displayName||o.shippingAddress?.name||"",carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
+      return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:pickup?(o.customer?.displayName||o.shippingAddress?.name||""):(o.shippingAddress?.name||o.customer?.displayName||""),carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
     }).filter(o=>(!country||o.country===country)&&(!carrier||o.carrier===carrier));
   const current=reservations.own[0]||null;
   const pending=current&&current.state!=="queued"?current:null;
