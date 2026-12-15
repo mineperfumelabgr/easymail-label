@@ -436,3 +436,16 @@
 .packing-station .ps-queue-pickup[aria-current=page] .ps-queue-index{background:#a16a08;color:white}
 .packing-station .ps-skip-dialog:not([open]){display:none}
 .packing-station .ps-thumb img{border:0;border-radius:0;background:#fff}
+
+/* Dedicated store-pickup overview and quick order-type tabs. */
+.packing-station .po-store-pickup{display:grid;gap:12px;padding:15px;background:#fff7dd;border:1px solid #dfc47d;border-radius:12px}
+.packing-station .po-store-pickup .ps-eyebrow{color:#74500d}
+.packing-station .po-store-pickup .po-metric{background:#fffdf6;border-color:#e6d3a0}
+.packing-station .po-store-pickup .po-metric strong{color:#74500d}
+.packing-station .po-store-link{background:#74500d;color:#fff}
+.packing-station .ps-order-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.packing-station .ps-order-tab{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:10px 6px;border:1px solid #cdd7e3;border-radius:9px;background:#fff;color:#30465f;text-decoration:none;text-align:center;font-size:13px;font-weight:700}
+.packing-station .ps-order-tab[aria-current=page]{background:#172536;border-color:#172536;color:#fff}
+.packing-station .ps-order-tab.ps-store-tab{background:#fff7dd;border-color:#dfc47d;color:#74500d}
+.packing-station .ps-order-tab.ps-store-tab[aria-current=page]{background:#ffedb9;border-color:#a16a08;box-shadow:0 0 0 1px #a16a08;color:#74500d}
+@media(max-width:600px){.packing-station .ps-order-tab{font-size:12px;gap:4px;padding:8px 4px}.packing-station .po-store-pickup{padding:10px}}
