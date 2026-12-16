@@ -37,50 +37,85 @@ export function joinBytes(parts){
   for(const p of parts){out.set(p,pos);pos+=p.length;}
   return out;
 }
-function sameRow(pixels,stride,a,b,left,right){
-  for(let x=left;x<=right;x++)if(pixels[a*stride+x]!==pixels[b*stride+x])return false;
-  return true;
-}
 function inkAt(pixels,stride,x,y){return !(pixels[y*stride+(x>>3)]&(128>>(x&7)));}
-function bandBars(pixels,stride,top,bottom,left,right){
-  const parts=[];let y=top;let bytes=0;
-  while(y<bottom){
-    let end=y+1;while(end<bottom&&sameRow(pixels,stride,y,end,left,right))end++;
-    let x=left*8,stop=(right+1)*8;
+function bandBars(pixels,stride,top,bottom,left,right,budget){
+  // Merge identical horizontal runs vertically even when other parts of the
+  // scanline change. Stop as soon as native commands cost more than a bitmap.
+  let active=new Map(),parts=[],bytes=0;
+  function finish(r){
+    const part=ascii("BAR "+r.x+","+r.y+","+r.w+","+r.h+"\r\n");
+    parts.push(part);bytes+=part.length;
+  }
+  for(let y=top;y<bottom;y++){
+    const next=new Map();let x=left*8,stop=(right+1)*8;
     while(x<stop){
       if(!inkAt(pixels,stride,x,y)){x++;continue;}
       let r=x+1;while(r<stop&&inkAt(pixels,stride,r,y))r++;
-      const part=ascii("BAR "+x+","+y+","+(r-x)+","+(end-y)+"\r\n");
-      parts.push(part);bytes+=part.length;x=r;
-    }y=end;
+      const key=x*65536+(r-x);
+      const old=active.get(key);
+      if(old){old.h++;active.delete(key);next.set(key,old);}
+      else next.set(key,{x,y,w:r-x,h:1});
+      x=r;
+    }
+    for(const r of active.values())finish(r);
+    if(bytes>=budget)return null;
+    active=next;
   }
-  return {parts,bytes};
+  for(const r of active.values())finish(r);
+  return bytes<budget?{parts,bytes}:null;
+}
+function region(pixels,stride,top,bottom,left,right){
+  let x0=right+1,x1=-1,y0=bottom,y1=-1;
+  for(let y=top;y<bottom;y++)for(let x=left;x<=right;x++)if(pixels[y*stride+x]!==255){
+    x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+  }
+  if(x1<x0)return {parts:[],bytes:0};
+  const w=x1-x0+1,h=y1-y0+1;
+  const header=ascii("BITMAP "+(x0*8)+","+y0+","+w+","+h+",0,");
+  const size=header.length+w*h+2;
+  const bars=bandBars(pixels,stride,y0,y1+1,x0,x1,size);
+  if(bars)return bars;
+  const payload=new Uint8Array(w*h);
+  for(let y=y0;y<=y1;y++)payload.set(pixels.subarray(y*stride+x0,y*stride+x1+1),(y-y0)*w);
+  return {parts:[header,payload,ascii("\r\n")],bytes:size};
+}
+function strip(pixels,stride,top,bottom){
+  // Keep the cheaper of a whole strip and disjoint, byte-aligned columns.
+  let best=region(pixels,stride,top,bottom,0,stride-1);
+  if(best.bytes===0)return best;
+  for(const step of [16,32,64]){
+    const split={parts:[],bytes:0};
+    for(let left=0;left<stride;left+=step){
+      const r=region(pixels,stride,top,bottom,left,Math.min(stride-1,left+step-1));
+      split.parts.push(...r.parts);split.bytes+=r.bytes;
+      if(split.bytes>=best.bytes)break;
+    }
+    if(split.bytes<best.bytes)best=split;
+  }
+  return best;
 }
 export function labelCommands({rgba,width,height,dpi,paper=PAPER,flip=false}){
   if(!DPI_OPTIONS.includes(dpi)||width!==dotsFor(paper.widthMm,dpi)||height!==dotsFor(paper.heightMm,dpi))throw new Error("Raster does not match configured paper/DPI.");
   const {pixels,stride,ink}=monochrome(rgba,width,height);
   if(!ink)throw new Error("PDF rendered a blank label; no print was sent.");
   const parts=[ascii("SIZE "+paper.widthMm+" mm,"+paper.heightMm+" mm\r\nDIRECTION "+(flip?0:1)+",0\r\nREFERENCE 0,0\r\nCLS\r\n")];
-  // Crop each strip to its nonwhite width and height. For repeated identical
-  // scanlines (barcodes, rules), losslessly encode black runs as BAR rectangles
-  // only if that is smaller than the equivalent bitmap.
-  for(let y=0;y<height;y+=64){
-    let left=stride,right=-1,top=height,bottom=-1;
-    for(let row=y;row<Math.min(y+64,height);row++){
-      for(let x=0;x<stride;x++)if(pixels[row*stride+x]!==255){
-        left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,row);bottom=Math.max(bottom,row);
+  // Try both fine strips and larger vertical regions. All regions are
+  // non-overlapping, and every encoded dot matches the original raster.
+  for(let y=0;y<height;y+=256){
+    const end=Math.min(height,y+256);
+    let best=strip(pixels,stride,y,end);
+    for(const step of [64,128]){
+      const candidate={parts:[],bytes:0};
+      for(let top=y;top<end;top+=step){
+        const r=strip(pixels,stride,top,Math.min(end,top+step));
+        candidate.parts.push(...r.parts);candidate.bytes+=r.bytes;
+        if(candidate.bytes>=best.bytes)break;
       }
+      if(candidate.bytes<best.bytes)best=candidate;
     }
-    if(right<left)continue;
-    bottom++;
-    const bytesWide=right-left+1,rows=bottom-top;
-    const header=ascii("BITMAP "+(left*8)+","+top+","+bytesWide+","+rows+",0,");
-    const payload=new Uint8Array(bytesWide*rows);
-    for(let row=top;row<bottom;row++)payload.set(pixels.subarray(row*stride+left,row*stride+right+1),(row-top)*bytesWide);
-    const bars=bandBars(pixels,stride,top,bottom,left,right);
-    if(bars.bytes<header.length+payload.length+2)parts.push(...bars.parts);
-    else parts.push(header,payload,ascii("\r\n"));
+    parts.push(...best.parts);
   }
   parts.push(ascii("PRINT 1,1\r\n"));
   return joinBytes(parts);
 }
+

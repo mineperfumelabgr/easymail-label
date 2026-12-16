@@ -27,9 +27,8 @@ function MobileShippingLabel({result,onPrintEnd,bluetooth}){
   async function print(){
     if(!settings)return;
     await run(async()=>{
-      const started=Date.now();
       const sent=await printShippingPdf(result.pdf,settings,s=>{if(mounted.current)setStatus(s);});
-      if(mounted.current){setStatus(sent.pages+" label"+(sent.pages===1?"":"s")+" sent in "+Math.round((Date.now()-started)/1000)+"s. Check the printed label and scan its barcode.");onPrintEnd?.();}
+      if(mounted.current){setStatus(sent.pages+" label"+(sent.pages===1?"":"s")+" sent · "+(sent.bytes/1024).toFixed(1)+" KB · "+(sent.transferMs/1000).toFixed(1)+"s Bluetooth · "+(sent.prepareMs/1000).toFixed(1)+"s preparation · "+sent.packet+" B packets. Check the complete printed label and scan its barcode.");onPrintEnd?.();}
     });
   }
   async function choose(){await run(async()=>{setStatus("Connecting…");const i=await connectPrinter({choose:true});if(mounted.current)setStatus("Connected to "+i.name+".");});}
@@ -51,9 +50,10 @@ function MobileShippingLabel({result,onPrintEnd,bluetooth}){
           {info.name&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>{try{disconnectPrinter();setInfo(printerInfo());setStatus("");}catch(e){setError(e.message);}}}>Forget printer</button>}
         </div><div className="ps-fields">
           <label className="ps-field">Print resolution<select value={settings.dpi} disabled={busy} onChange={e=>update({dpi:Number(e.target.value)})}><option value={300}>300 DPI</option><option value={203}>203 DPI</option></select></label>
+          <label className="ps-field">Bluetooth transfer<select value={settings.fast?"fast":"reliable"} disabled={busy} onChange={e=>update({fast:e.target.value==="fast"})}><option value="reliable">Reliable (with confirmation)</option><option value="fast">Fast (test)</option></select></label>
           <label className="ps-field">Bluetooth packet size<select value={settings.packet} disabled={busy} onChange={e=>update({packet:Number(e.target.value)})}>{[20,64,128,180,244,512].map(n=><option key={n} value={n}>{n} bytes{n===180?" (default)":""}</option>)}</select></label>
           <label className="ps-field"><input type="checkbox" checked={settings.flip} disabled={busy} onChange={e=>update({flip:e.target.checked})}/> Rotate output 180°</label>
-        </div><small>Settings are stored on this tablet. Change packet size only if Bluetooth transfer fails or is too slow.</small>
+        </div><small>Settings are stored on this tablet. Fast mode is experimental: inspect the entire label and scan the barcode. If incomplete, power-cycle the printer and switch to Reliable. Fast mode uses up to 244-byte packets unless a larger limit is reported.</small>
       </details>}</>:<p>Direct Bluetooth printing is unavailable. Use the original PDF or Share PDF to print through Android.</p>}
     {status&&<p role="status" className="ps-feedback ps-info">{status}</p>}
     {error&&<p role="alert" className="ps-feedback ps-error">{error}</p>}
@@ -72,3 +72,4 @@ export function ShippingLabelPrint({result,onPrintEnd,standalone=false}){
   if(mode==="desktop")return <PrintDocuments result={result} onPrintEnd={onPrintEnd}/>;
   return <MobileShippingLabel result={result} onPrintEnd={onPrintEnd} bluetooth={mode==="bluetooth"}/>;
 }
+
