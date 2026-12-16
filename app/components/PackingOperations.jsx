@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {Form,Link,useFetcher,useLoaderData} from "react-router";
 import {PrintDocuments} from "./PrintDocuments";
+import {ShippingLabelPrint} from "./BluetoothShippingLabel";
 import {manualReasons} from "../services/packing-station";
 
 const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/Athens",dateStyle:"short",timeStyle:"short"}):"—";
@@ -16,7 +17,7 @@ export function AuditHistory({entries=[],query="",admin=false}){
   return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Operational history</h2><span>Last 90 days · latest 150 matching events</span></div>
     <Form method="get" className="po-search"><input type="hidden" name="view" value="history"/><input name="q" defaultValue={query} placeholder="Order, voucher or operator" aria-label="Search history"/><button className="ps-secondary">Search</button></Form>
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}{fetcher.data?.message&&<p className="ps-feedback ps-success">{fetcher.data.message}</p>}
-    {fetcher.data?.pdf&&<PrintDocuments result={fetcher.data}/>}
+    {fetcher.data?.pdf&&<ShippingLabelPrint result={fetcher.data} standalone/>}
     {!entries.length&&<p>No matching recorded operations. History starts when this update is installed.</p>}
     {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:e.details?.pickup?"Ready for store pickup":"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
       {check&&<p className={manual.length?"po-warning":"po-good"}>{check.scanned||0} scanned · {manual.length} manual</p>}

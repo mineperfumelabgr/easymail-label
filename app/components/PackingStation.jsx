@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useId } from "react";
 import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
-import { PrintDocuments } from "./PrintDocuments";
+import {ShippingLabelPrint} from "./BluetoothShippingLabel";
 import {OperationsNav} from "./PackingOperations";
 import {packagingGuideKey,packingGuides} from "../services/packing-guide";
 import { scanGuidedProduct, nextPackingLine, packingChecklist, allVerified, giftSampleCount, manualProduct, manualReasons, nextPickupDay } from "../services/packing-station";
@@ -257,7 +257,7 @@ function PendingLabel({pending,fetcher,employee,standalone}){
     {result?.warnings?.length>0&&<p role="status">{result.warnings.join(" · ")}</p>}
     {pending.state==="label"?<>
       <div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/> Voucher issued · Shopify fulfillment confirmed</div>
-      {result?.pdf&&<PrintDocuments result={result} onPrintEnd={()=>input.current?.focus()}/>}
+      {result?.pdf&&<ShippingLabelPrint result={result} standalone={standalone} onPrintEnd={()=>input.current?.focus()}/>}
       <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">FINAL CHECK</p><strong>Shipping labels verified</strong></div><strong>{verified.length}<span> / {labels.length}</span></strong></div><progress max={labels.length||1} value={verified.length}/></div>
       <p>Apply the correct label to the package and scan its barcode. Verify every parcel before continuing.</p>
       <ul className="ps-label-list">{labels.map(n=><li key={n} className={verified.includes(n)?"ps-label-verified":""}><PsIcon name={verified.includes(n)?"check":"scan"} size={19}/><span>{n}</span><small>{verified.includes(n)?"Verified":"Awaiting scan"}</small></li>)}</ul>
