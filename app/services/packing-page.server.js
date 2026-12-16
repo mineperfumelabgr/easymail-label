@@ -50,6 +50,11 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       }
     }catch(e){warning=e.message;}
   }
+  if(pending?.state==="label"){
+    const audit=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
+    if(audit?.details?.early)pending.finishSamples=audit.details.samples;
+  }
   return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }
+
 

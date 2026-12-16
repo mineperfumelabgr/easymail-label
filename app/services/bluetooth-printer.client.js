@@ -7,7 +7,7 @@ const PATHS={
 };
 const optionalServices=Object.values(PATHS).map(p=>p.service);
 const STORE="mine-packing-ble-printer-v1";
-const SETTINGS="mine-packing-ble-settings-v1";
+const SETTINGS="mine-packing-ble-settings-v2";
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let selected=null,channel=null,channelPath=null,printing=false;
 let pdfjsPromise;
@@ -17,7 +17,7 @@ function localRead(key){try{return JSON.parse(localStorage.getItem(key)||"null")
 function localSave(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{/* private mode */}}
 export function printerSettings(){
   const v=localRead(SETTINGS)||{};
-  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true,path:v.path==="fff2"?"fff2":"original",compression:COMPRESSIONS.includes(v.compression)?v.compression:"raw",verifiedCompression:COMPRESSIONS.includes(v.verifiedCompression)?v.verifiedCompression:"raw"};
+  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast!==false,path:v.path==="original"?"original":"fff2",compression:COMPRESSIONS.includes(v.compression)?v.compression:"raw",verifiedCompression:COMPRESSIONS.includes(v.verifiedCompression)?v.verifiedCompression:"raw"};
 }
 export function savePrinterSettings(v){localSave(SETTINGS,v);}
 export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected,path:channelPath};}
@@ -100,7 +100,7 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
     await connectPrinter({path});
     onProgress?.("Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=test?[compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;
@@ -154,3 +154,15 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
 
 
 
+
+
+let restoring;
+export function warmPrinter(){
+  if(!restoring)restoring=(async()=>{
+    pdfLibrary().catch(()=>{});
+    if(printing)return;
+    const info=await restorePrinter();
+    if(info.selected&&!printing&&(!info.connected||info.path!==printerSettings().path))await connectPrinter();
+  })().finally(()=>{restoring=null;});
+  return restoring;
+}

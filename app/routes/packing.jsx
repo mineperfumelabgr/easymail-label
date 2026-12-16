@@ -1,3 +1,4 @@
+import {PrinterPanel} from "../components/PrinterPanel";
 import {useEffect,useState} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
 import PackingStation from "../components/PackingStation";
@@ -22,12 +23,13 @@ export async function loader({request}){
     const admin=await packingAdmin(identity);
     const p=new URL(request.url).searchParams;
     const requested=p.get("view");
-    const view=["overview","packing","handover","history"].includes(requested)?requested:"overview";
+    const view=["overview","packing","handover","history","printer"].includes(requested)?requested:"overview";
     if(view==="packing"){
       const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
       return data({...page,view,mode:"active"},{headers:noStoreHeaders()});
     }
     const base={view,mode:"active",employee:identity.employee};
+    if(view==="printer")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
       const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
       return data({...base,overview,ownCount},{headers:noStoreHeaders()});
@@ -114,5 +116,6 @@ export default function PackingWeb(){
     // This service worker never caches orders, credentials or customer data.
     if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
   },[]);
-  return page.mode==="active"?(page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>):<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
+
