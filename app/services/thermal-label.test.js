@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {PAPER,dotsFor,fitLabel,monochrome,labelCommands} from "./thermal-label.js";
+test("203 and 300 DPI paper dimensions",()=>{assert.equal(dotsFor(100,203),800);assert.equal(dotsFor(170,300),2040);});
+test("landscape PDF rotates and fits without clipping",()=>{const f=fitLabel(170,100,1200,2040,24);assert.equal(f.rotate,90);assert.ok(f.dx>=24&&f.dy>=24);assert.ok(f.dx+100*f.scale<=1176.01&&f.dy+170*f.scale<=2016.01);});
+test("portrait stays upright and centered",()=>{const f=fitLabel(100,170,1200,2040,24);assert.equal(f.rotate,0);assert.ok(f.dx>=24&&f.dy>=24);});
+test("bitmap MSB first, zero ink and white padding",()=>{const rgba=new Uint8ClampedArray(9*4).fill(255);rgba.set([0,0,0,255],0);rgba.set([0,0,0,255],8*4);const b=monochrome(rgba,9,1);assert.deepEqual([...b.pixels],[127,127]);assert.equal(b.ink,2);});
+test("transparent black pixel stays white",()=>{assert.equal(monochrome(new Uint8ClampedArray([0,0,0,0]),1,1).pixels[0],255);});
+test("bar runs compress repeated black rows without dropping dots",()=>{const width=dotsFor(100,203),height=dotsFor(170,203),rgba=new Uint8ClampedArray(width*height*4).fill(255);for(let y=10;y<60;y++)for(let x=10;x<15;x++){let i=(y*width+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=0;}const cmd=new TextDecoder().decode(labelCommands({rgba,width,height,dpi:203}));assert.match(cmd,/BAR 10,10,5,50/);assert.match(cmd,/SIZE 100 mm,170 mm/);assert.equal(cmd.match(/PRINT 1,1/g).length,1);});
+test("blank label blocked",()=>{const width=dotsFor(100,203),height=dotsFor(170,203),rgba=new Uint8ClampedArray(width*height*4).fill(255);assert.throws(()=>labelCommands({rgba,width,height,dpi:203}),/blank label/);});
+test("dense bitmap mode preserves every dot in synthetic stripe",()=>{const width=dotsFor(100,203),height=dotsFor(170,203),rgba=new Uint8ClampedArray(width*height*4).fill(255);for(let y=0;y<40;y++)for(let x=24;x<72;x++){if((x+y)%2){let i=(y*width+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=0;}}const b=labelCommands({rgba,width,height,dpi:203});const t=new TextDecoder().decode(b);const prefix="BITMAP 24,0,6,40,0,";const i=t.indexOf(prefix);assert.ok(i>=0);const data=b.subarray(i+prefix.length,i+prefix.length+240);for(let y=0;y<40;y++)for(let x=0;x<6;x++)assert.equal(data[y*6+x],y%2?85:170);});
