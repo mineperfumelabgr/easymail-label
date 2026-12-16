@@ -8,7 +8,7 @@ import {join} from 'node:path';
 const dir=await mkdtemp(join(tmpdir(),'admin-result-print-'));
 const pdf=await PDFDocument.create();pdf.addPage([288,432]);const bytes=Buffer.from(await pdf.save());
 const state={rows:[],calls:[],bytes};globalThis.__printResult=state;
-await build({entryPoints:['app/services/admin-courier-print.server.js'],outfile:join(dir,'pdf.mjs'),bundle:true,format:'esm',platform:'node',plugins:[{name:'read-only-boundaries',setup(b){b.onResolve({filter:/\/(admin-courier\.server|acs\.server|geniki\.server)$/},a=>({path:a.path.split('/').pop(),namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:a.path==='admin-courier.server'?`export const orderIds=ids=>{if(!ids.length||ids.length>50)throw Error('Invalid selection');return ids;};export const courierOrder=async(admin,shop,id)=>{globalThis.__printResult.calls.push(['order',shop,id]);return {shipments:globalThis.__printResult.rows};};`:a.path==='acs.server'?`export const printAcsVoucher=async(number)=>{globalThis.__printResult.calls.push(['print',number]);return globalThis.__printResult.bytes;};export const extractPdfBytesFromAcsResponse=x=>x;`:`export const genikiLive={authenticate:async()=>'key',pdf:async(key,number)=>{globalThis.__printResult.calls.push(['print',number]);return globalThis.__printResult.bytes;},returnPdf:async(key,serial)=>{globalThis.__printResult.calls.push(['return',serial]);return globalThis.__printResult.bytes;}};export const genikiSandbox=genikiLive;`}));}}]});
+await build({entryPoints:['app/services/admin-courier-print.server.js'],outfile:join(dir,'pdf.mjs'),bundle:true,format:'esm',platform:'node',plugins:[{name:'read-only-boundaries',setup(b){b.onResolve({filter:/\/(admin-courier\.server|acs\.server|geniki\.server)$/},a=>({path:a.path.split('/').pop(),namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:a.path==='admin-courier.server'?`export const orderIds=ids=>{if(!ids.length||ids.length>50)throw Error('Invalid selection');return ids;};export const courierOrder=async(admin,shop,id)=>{globalThis.__printResult.calls.push(['order',shop,id]);return {shipments:globalThis.__printResult.rows};};`:a.path==='acs.server'?`export const printAcsVoucher=async(number)=>{globalThis.__printResult.calls.push(['print',number]);return globalThis.__printResult.read?globalThis.__printResult.read('print','ACS',number):globalThis.__printResult.bytes;};export const extractPdfBytesFromAcsResponse=x=>x;`:`const client=environment=>({authenticate:async()=>{const s=globalThis.__printResult;s.calls.push(['auth',environment]);return s.authenticate?s.authenticate(environment):environment+'-key';},pdf:async(key,number)=>{const s=globalThis.__printResult;s.calls.push(['print',number]);return s.read?s.read('print',environment,number,key):s.bytes;},returnPdf:async(key,serial)=>{const s=globalThis.__printResult;s.calls.push(['return',serial]);return s.read?s.read('return',environment,serial,key):s.bytes;}});export const genikiLive=client('live');export const genikiSandbox=client('test');`}));}}]});
 const {savedVoucherPdf}=await import('file://'+join(dir,'pdf.mjs'));
 test('saved-voucher print uses exact issued IDs, merges every parcel and does not issue shipments',async()=>{
  state.calls=[];state.rows=[{id:'one',carrier:'ACS',voucher:'ACS-1',status:'Ready for pickup'},{id:'two',carrier:'Geniki',voucher:'GEN-1',labels:['GEN-1','GEN-2'],status:'Ready for pickup'}];
@@ -25,7 +25,77 @@ test('cancelled or unrelated voucher cannot be printed through the result link',
 test('Geniki return result prints the stored coupon rather than the outbound voucher',async()=>{
  state.calls=[];state.rows=[{id:'one',carrier:'Geniki',voucher:'OUT',returnSerial:'RETURN',status:'Ready for pickup'}];
  await savedVoucherPdf({},'shop',[{orderId:'order1',shipmentId:'one',returnCoupon:true}]);
- assert.deepEqual(state.calls.filter(c=>c[0]!=='order'),[['return','RETURN']]);
+ assert.deepEqual(state.calls.filter(c=>c[0]!=='order'&&c[0]!=='auth'),[['return','RETURN']]);
+});
+async function tick(){await new Promise(setImmediate);}
+async function until(predicate){for(let i=0;i<100&&!predicate();i++)await tick();assert.ok(predicate(),'Expected asynchronous work to advance');}
+function acsRows(count){return Array.from({length:count},(_,i)=>({id:'s'+i,carrier:'ACS',voucher:'V'+i,status:'Issued'}));}
+function chosen(rows){return rows.map((r,i)=>({orderId:'order'+i,shipmentId:r.id}));}
+test.afterEach(()=>{state.read=undefined;state.authenticate=undefined;});
+test('parallel downloads are limited to three and merged in selection order despite reversed completion',async()=>{
+ state.calls=[];state.rows=acsRows(6);
+ const pages=await Promise.all(state.rows.map(async(_,i)=>{const d=await PDFDocument.create();d.addPage([101+i,200]);return Buffer.from(await d.save());}));
+ const pending=new Map(),starts=[],finished=[];let active=0,peak=0;
+ state.read=async(kind,env,number)=>{starts.push(number);active++;peak=Math.max(peak,active);await new Promise(resolve=>pending.set(number,resolve));active--;finished.push(number);return pages[Number(number.slice(1))];};
+ const work=savedVoucherPdf({},'shop',chosen(state.rows));
+ await until(()=>starts.length===3);assert.equal(active,3);
+ while(finished.length<6){
+  await until(()=>pending.size>0);
+  const [number,release]=[...pending].at(-1);pending.delete(number);release();await tick();
+ }
+ const output=await PDFDocument.load(await work);
+ assert.equal(peak,3);assert.notDeepEqual(finished,starts);
+ assert.deepEqual(output.getPages().map(p=>p.getWidth()),[101,102,103,104,105,106]);
+});
+test('one Geniki authentication per environment per request, shared by parcels and returns without cross-request reuse',async()=>{
+ state.calls=[];state.rows=[{id:'one',carrier:'Geniki',environment:'live',voucher:'G1',labels:['G1','G1B'],returnSerial:'R1',status:'Issued'},{id:'two',carrier:'Geniki',environment:'live',voucher:'G2',status:'Issued'},{id:'test',carrier:'Geniki',environment:'test',voucher:'TEST',status:'Issued'}];
+ state.authenticate=async env=>{await tick();return env+'-key';};
+ const reads=[];state.read=async(kind,env,number,key)=>{assert.equal(key,env+'-key');reads.push([kind,env,number]);return bytes;};
+ const selection=[{orderId:'same',shipmentId:'one'},{orderId:'same',shipmentId:'one',returnCoupon:true},{orderId:'second',shipmentId:'two'},{orderId:'sandbox',shipmentId:'test'}];
+ const output=await savedVoucherPdf({},'shop',selection);
+ assert.equal((await PDFDocument.load(output)).getPageCount(),5);
+ assert.deepEqual(state.calls.filter(c=>c[0]==='auth').map(c=>c[1]).sort(),['live','test']);
+ assert.equal(state.calls.filter(c=>c[0]==='order'&&c[2]==='same').length,1);
+ assert.ok(reads.some(c=>c[0]==='return'&&c[2]==='R1'));
+ await savedVoucherPdf({},'another-shop',selection);
+ assert.deepEqual(state.calls.filter(c=>c[0]==='auth').map(c=>c[1]).sort(),['live','live','test','test']);
+});
+test('a later invalid voucher blocks the entire selection before any carrier authentication or PDF read',async()=>{
+ for(const invalid of [{id:'bad',carrier:'ACS',voucher:'OLD',status:'Cancelled'},{id:'bad',carrier:'ACS',voucher:'OLD',status:'Superseded'},{id:'other',carrier:'ACS',voucher:'OTHER',status:'Issued'}]){
+  state.calls=[];state.rows=[...acsRows(1),invalid];
+  await assert.rejects(savedVoucherPdf({},'shop',[{orderId:'first',shipmentId:'s0'},{orderId:'second',shipmentId:'bad'}]),/unavailable/);
+  assert.ok(state.calls.every(c=>c[0]==='order'));
+ }
+});
+test('a failed download stops queued reads, drains in-flight reads and never returns a partial PDF',async()=>{
+ state.calls=[];state.rows=acsRows(5);const pending=new Map();let settled=false;
+ state.read=(kind,env,number)=>new Promise((resolve,reject)=>pending.set(number,{resolve,reject}));
+ const work=savedVoucherPdf({},'shop',chosen(state.rows)).then(()=>{settled=true;throw Error('Partial PDF returned');},e=>{settled=true;return e;});
+ await until(()=>pending.size===3);pending.get('V0').reject(Error('Carrier offline'));await tick();
+ assert.equal(settled,false,'wait for in-flight reads to settle');
+ assert.equal(state.calls.filter(c=>c[0]==='print').length,3,'no queued voucher requested after failure');
+ pending.get('V1').resolve(bytes);pending.get('V2').resolve(bytes);
+ assert.match((await work).message,/Carrier offline/);
+ assert.equal(state.calls.filter(c=>c[0]==='print').length,3);
+});
+test('corrupt or empty PDFs fail the whole batch instead of silently omitting a label',async()=>{
+ for(const bad of [Buffer.from('not a PDF'),Buffer.from(await (await PDFDocument.create()).save({addDefaultPage:false}))]){
+  state.calls=[];state.rows=acsRows(2);state.read=async(kind,env,number)=>number==='V1'?bad:bytes;
+  await assert.rejects(savedVoucherPdf({},'shop',chosen(state.rows)));
+ }
+});
+test('a Geniki shipment with an empty parcel list still prints its master voucher',async()=>{
+ state.calls=[];state.rows=[{id:'one',carrier:'Geniki',environment:'live',voucher:'MASTER',labels:[],status:'Issued'}];
+ const output=await savedVoucherPdf({},'shop',[{orderId:'order',shipmentId:'one'}]);
+ assert.equal((await PDFDocument.load(output)).getPageCount(),1);
+ assert.deepEqual(state.calls.filter(c=>c[0]==='print'),[['print','MASTER']]);
+});
+test('Geniki authentication failures are shared and cannot trigger PDF reads or a partial result',async()=>{
+ state.calls=[];state.rows=Array.from({length:5},(_,i)=>({id:'g'+i,carrier:'Geniki',environment:'live',voucher:'G'+i,status:'Issued'}));
+ state.authenticate=async()=>{await tick();throw Error('Authentication refused');};
+ await assert.rejects(savedVoucherPdf({},'shop',chosen(state.rows)),/Authentication refused/);
+ assert.equal(state.calls.filter(c=>c[0]==='auth').length,1);
+ assert.equal(state.calls.filter(c=>c[0]==='print').length,0);
 });
 await build({entryPoints:['extensions/admin-courier/src/Action.tsx'],outfile:join(dir,'ui.mjs'),bundle:true,format:'esm',platform:'node',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'ui',setup(b){b.onResolve({filter:/^(preact(?:\/.*)?|@shopify\/ui-extensions\/preact|\.\/api)$/},a=>({path:a.path,namespace:'ui'}));b.onLoad({filter:/.*/,namespace:'ui'},a=>({contents:a.path==='preact'?'export const render=node=>{globalThis.__resultUI.root=node;};':a.path==='preact/hooks'?`export const useState=initial=>{const g=globalThis.__resultUI,i=g.index++;if(!(i in g.values))g.values[i]=initial;return [g.values[i],v=>g.values[i]=typeof v==='function'?v(g.values[i]):v];};export const useEffect=fn=>{if(!globalThis.__resultUI.seen){globalThis.__resultUI.effect=fn;globalThis.__resultUI.seen=true;}};`:a.path==='preact/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props});export const jsxs=jsx;`:a.path==='./api'?`export const preview=async()=>globalThis.__resultUI.fixture;export const call=(path,input)=>globalThis.__resultUI.call(path,input);`:'export {};'}));}}]});
 function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(!node||typeof node!=='object')return [];if(typeof node.type==='function')return nodes(node.type(node.props));return [node,...nodes(node.props?.children)];}
