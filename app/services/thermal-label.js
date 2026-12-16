@@ -1,3 +1,4 @@
+import {lzo1xCompress,lzo1xDecompress} from "./lzo1x-vendor.js";
 // Rendering/encoding helpers, independent of browser and Bluetooth APIs.
 // TSPL BITMAP: 0 = ink, 1 = white, MSB first. Width is in bytes.
 const ascii = value => new TextEncoder().encode(value);
@@ -94,11 +95,57 @@ function strip(pixels,stride,top,bottom){
   }
   return best;
 }
-export function labelCommands({rgba,width,height,dpi,paper=PAPER,flip=false}){
+export const COMPRESSIONS=["raw","lzo-le","lzo-ascii","lzo-chunks"];
+function u32le(n){const b=new Uint8Array(4);new DataView(b.buffer).setUint32(0,n,true);return b;}
+function checkedLzo(raw){
+  const packed=lzo1xCompress(raw);
+  const decoded=lzo1xDecompress(packed,raw.length);
+  if(!decoded.every((v,i)=>v===raw[i]))throw new Error("LZO compression verification failed; nothing sent.");
+  return packed;
+}
+export function compressedBitmap(x,y,w,h,raw,mode){
+  if(raw.length!==w*h)throw new Error("Invalid bitmap length.");
+  if(mode==="lzo-chunks"){
+    const parts=[ascii("BITMAP "+x+","+y+","+w+","+h+",4,")];
+    for(let i=0;i<raw.length;i+=4096){const b=checkedLzo(raw.subarray(i,i+4096));parts.push(u32le(b.length),b);}
+    parts.push(u32le(0),ascii("\r\n"));return joinBytes(parts);
+  }
+  if(mode!=="lzo-le"&&mode!=="lzo-ascii")throw new Error("Invalid LZO mode.");
+  const b=checkedLzo(raw);
+  return joinBytes([ascii("BITMAP "+x+","+y+","+w+","+h+",3,"),mode==="lzo-le"?u32le(b.length):ascii(b.length+","),b,ascii("\r\n")]);
+}
+export function compressionTestCommands(mode){
+  if(mode==="raw"||!COMPRESSIONS.includes(mode))throw new Error("Select an experimental LZO encoding.");
+  const w=32,h=128,raw=new Uint8Array(w*h).fill(255);
+  // A black frame, then three filled bars with white gaps. A text-only
+  // result is not proof the compressed bitmap worked.
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    if(y<4||y>=h-4||x===0||x===w-1||(y>=20&&y<108&&((x>=3&&x<8)||(x>=12&&x<20)||(x>=25&&x<29))))raw[y*w+x]=0;
+  }
+  return joinBytes([ascii("SIZE 100 mm,170 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nCLS\r\nTEXT 120,80,\"3\",0,1,1,\"LZO TEST - 3 BARS\"\r\n"),compressedBitmap(120,140,w,h,raw,mode),ascii("PRINT 1,1\r\n")]);
+}
+export function labelCommands({rgba,width,height,dpi,paper=PAPER,flip=false,compression="raw"}){
   if(!DPI_OPTIONS.includes(dpi)||width!==dotsFor(paper.widthMm,dpi)||height!==dotsFor(paper.heightMm,dpi))throw new Error("Raster does not match configured paper/DPI.");
   const {pixels,stride,ink}=monochrome(rgba,width,height);
   if(!ink)throw new Error("PDF rendered a blank label; no print was sent.");
   const parts=[ascii("SIZE "+paper.widthMm+" mm,"+paper.heightMm+" mm\r\nDIRECTION "+(flip?0:1)+",0\r\nREFERENCE 0,0\r\nCLS\r\n")];
+  if(compression!=="raw"){
+    if(!COMPRESSIONS.includes(compression))throw new Error("Unknown compression mode.");
+    // Use bounded, byte-aligned non-overlapping strips so firmware does not
+    // need to decompress the entire 306 KB page into one working buffer.
+    for(let top=0;top<height;top+=128){
+      const bottom=Math.min(height,top+128);
+      let left=stride,right=-1,y0=bottom,y1=-1;
+      for(let y=top;y<bottom;y++)for(let x=0;x<stride;x++)if(pixels[y*stride+x]!==255){left=Math.min(left,x);right=Math.max(right,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
+      if(right<left)continue;
+      const w=right-left+1,h=y1-y0+1;
+      const raw=new Uint8Array(w*h);
+      for(let y=y0;y<=y1;y++)raw.set(pixels.subarray(y*stride+left,y*stride+right+1),(y-y0)*w);
+      parts.push(compressedBitmap(left*8,y0,w,h,raw,compression));
+    }
+    parts.push(ascii("PRINT 1,1\r\n"));
+    return joinBytes(parts);
+  }
   // Try both fine strips and larger vertical regions. All regions are
   // non-overlapping, and every encoded dot matches the original raster.
   for(let y=0;y<height;y+=256){
@@ -118,4 +165,5 @@ export function labelCommands({rgba,width,height,dpi,paper=PAPER,flip=false}){
   parts.push(ascii("PRINT 1,1\r\n"));
   return joinBytes(parts);
 }
+
 

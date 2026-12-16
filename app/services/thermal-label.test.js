@@ -41,3 +41,30 @@ test("adaptive encoding preserves every dot of a mixed 300 DPI label",()=>{
   assert.ok(bytes.length<expected.length/3, "mixed label should be much smaller than full raster: "+bytes.length);
   console.log("Mixed synthetic label:",bytes.length,"bytes of",expected.length,"raw bytes");
 });
+
+test("experimental LZO formats reconstruct all bitmap bytes and length framing",async()=>{
+  const {compressedBitmap,compressionTestCommands}=await import("./thermal-label.js");
+  const {lzo1xDecompress}=await import("./lzo1x-vendor.js");
+  const raw=new Uint8Array(32*256).fill(255);
+  for(let y=0;y<256;y++)for(let x=0;x<32;x++)if((x+y%11)%7===0)raw[y*32+x]=0;
+  const decoder=new TextDecoder();
+  for(const mode of ["lzo-le","lzo-ascii","lzo-chunks"]){
+    const c=compressedBitmap(10,20,32,256,raw,mode);
+    const prefix="BITMAP 10,20,32,256,"+(mode==="lzo-chunks"?"4,":"3,");
+    assert.equal(decoder.decode(c.subarray(0,prefix.length)),prefix);
+    let at=prefix.length;
+    const out=[];
+    const getLength=()=>{const n=new DataView(c.buffer,c.byteOffset+at,4).getUint32(0,true);at+=4;return n;};
+    if(mode==="lzo-le"){
+      const n=getLength();out.push(lzo1xDecompress(c.subarray(at,at+n),raw.length));at+=n;
+    }else if(mode==="lzo-ascii"){
+      const comma=c.indexOf(44,at);const n=Number(decoder.decode(c.subarray(at,comma)));at=comma+1;out.push(lzo1xDecompress(c.subarray(at,at+n),raw.length));at+=n;
+    }else{
+      let length;
+      while((length=getLength())!==0){out.push(lzo1xDecompress(c.subarray(at,at+length),4096));at+=length;}
+    }
+    const joined=new Uint8Array(out.reduce((n,b)=>n+b.length,0));let pos=0;for(const b of out){joined.set(b,pos);pos+=b.length;}
+    assert.deepEqual(joined,raw);assert.deepEqual([...c.subarray(at)],[13,10]);assert.ok(c.length<raw.length/2);
+    assert.ok(decoder.decode(compressionTestCommands(mode)).includes("LZO TEST - 3 BARS"));
+  }
+});
