@@ -22,6 +22,10 @@ app.use(compression());
 const client=fileURLToPath(new URL("./build/client/",import.meta.url));
 app.use("/assets",express.static(client+"assets",{immutable:true,maxAge:"1y"}));
 app.use(express.static(client));
+// Only PDF.js font/CMap/WASM resources; no customer PDFs or generic node_modules exposure.
+for(const dir of ["cmaps","standard_fonts","wasm","iccs"]){
+  app.use("/pdf-render-assets/v6.5.438/"+dir,express.static(fileURLToPath(new URL("./node_modules/pdfjs-dist/"+dir+"/",import.meta.url)),{immutable:true,maxAge:"1y"}));
+}
 app.use(express.static(fileURLToPath(new URL("./public/",import.meta.url)),{maxAge:"1h"}));
 app.use(morgan("tiny"));
 app.use(createRequestHandler({build,mode:process.env.NODE_ENV}));
