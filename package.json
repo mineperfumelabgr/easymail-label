@@ -46,6 +46,7 @@
     "liquidjs": "10.30.1",
     "morgan": "1.12.1",
     "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "6.5.438",
     "prisma": "6.19.3",
     "puppeteer-core": "25.18.1",
     "react": "^18.3.1",
