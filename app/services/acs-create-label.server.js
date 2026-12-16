@@ -303,6 +303,7 @@ export async function createOrReuseAcsLabel({
   orderGid,
   forceNew = false,
   expectedVoucher = null,
+  deferPacking = false,
   beforeSubmit = () => {},
   pieces = 1,
   weight = 0.5,
@@ -557,13 +558,13 @@ if (!masterVoucherNumber) {
     console.dir(mfErrors, { depth: 10 });
   }
 
-  const { fulfillmentCreated, fulfillmentWarning } = await syncAcsOrderFulfillment(admin, order, numbersOrdered);
+  const { fulfillmentCreated, fulfillmentWarning } = deferPacking ? {} : await syncAcsOrderFulfillment(admin, order, numbersOrdered);
 
   const mfWarn = mfErrors.length
     ? `Metafields warnings: ${mfErrors.map((e) => e.message).join(" | ")}`
     : "";
 
-  const fulfMsg = fulfillmentWarning
+  const fulfMsg = deferPacking ? "Awaiting barcode verification" : fulfillmentWarning
     ? `Fulfillment: NOT created/updated (${fulfillmentWarning}).`
     : fulfillmentCreated
     ? "Fulfillment: created and tracking added."
@@ -589,3 +590,4 @@ if (!masterVoucherNumber) {
     contentTypeId,
   };
 }
+
