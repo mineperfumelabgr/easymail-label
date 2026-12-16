@@ -6,7 +6,7 @@ import {manualReasons} from "../services/packing-station";
 
 const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/Athens",dateStyle:"short",timeStyle:"short"}):"—";
 export function OperationsNav({view,activeBatch=false}){
-  const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"]];
+  const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"],["printer","Printer settings","⚙"]];
   return <nav className="po-nav" aria-label="Warehouse navigation">{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(activeBatch&&key!==view&&!window.confirm("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated."))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
 }
 function Metric({label,value,description}){
@@ -81,3 +81,4 @@ export default function PackingOperations(){
     </section>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link po-start-packing" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
   </main>;
 }
+
