@@ -60,6 +60,7 @@ export async function runAdminCourier(admin,shop,input) {
     if(!employee)throw new Error('Choose the employee preparing the shipment.');
   }
   if(input.operation==='create'){
+    if(shipments.some(active))throw new Error('An active voucher already exists. Reopen Print voucher and confirm reprinting it, or use Create additional voucher in More actions.');
     if(order.displayFulfillmentStatus==='FULFILLED')throw new Error('Order already fulfilled. Choose reprint or additional voucher.');
     if(isStorePickup(order)&&input.forcePickup!==true)throw new Error('Store pickup: confirm shipping this order.');
     const pieces=Number(input.pieces),weight=Number(input.weight),cod=Number(input.cod);

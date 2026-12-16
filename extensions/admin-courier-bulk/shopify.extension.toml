@@ -1,7 +1,7 @@
 api_version = "2026-10"
 
 [[extensions]]
-name = "Courier Label · Bulk voucher actions"
+name = "Batch voucher functions"
 handle = "admin-courier-bulk"
 type = "ui_extension"
 

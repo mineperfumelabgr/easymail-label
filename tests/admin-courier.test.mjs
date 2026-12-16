@@ -42,15 +42,15 @@ test('preview preserves rules, employee choices, pickup flag and every voucher w
  assert.equal(result.orders[0].pickup,true);assert.equal(result.orders[0].courier,'ACS');assert.equal(result.orders[0].shipments.length,2);assert.equal(result.employees[0].id,'emp');assert.equal(result.orders[0].cod,0);
 });
 test('create delegates to the shared packing-aware issuer with the per-order settings',async()=>{
- const f=fixture();const r=await runAdminCourier({},'shop',input());assert.equal(r.shipmentId,'newrow');
+ const f=fixture();f.shipments=[];const r=await runAdminCourier({},'shop',input());assert.equal(r.shipmentId,'newrow');
  const call=f.calls.find(c=>c[0]==='issue');assert.equal(call[3],id);assert.equal(call[4],'ACS');assert.equal(call[5],1.5);assert.equal(call[6].pieces,2);assert.equal(call[6].employeeName,'Employee');assert.equal(call[6].codOverride,false);
 });
 test('fulfilled orders, POS, unconfirmed pickup and invalid amounts or dates never issue a voucher',async()=>{
  for(const patch of [{confirm:false},{pieces:0},{cod:''},{weight:0},{pickupDate:'2026-12-14'},{pickupDate:'2026-02-30'}]){
-  const f=fixture();await assert.rejects(runAdminCourier({},'shop',input(patch)));assert.ok(!f.calls.some(c=>c[0]==='issue'));
+  const f=fixture();f.shipments=[];await assert.rejects(runAdminCourier({},'shop',input(patch)));assert.ok(!f.calls.some(c=>c[0]==='issue'));
  }
  for(const patch of [{displayFulfillmentStatus:'FULFILLED'},{sourceName:'pos'},{cancelledAt:'2026-12-15'},{fulfillmentOrders:{nodes:[{deliveryMethod:{methodType:'PICK_UP'}}]}}]){
-  const f=fixture();Object.assign(f.order,patch);await assert.rejects(runAdminCourier({},'shop',input()));assert.ok(!f.calls.some(c=>c[0]==='issue'));
+  const f=fixture();f.shipments=[];Object.assign(f.order,patch);await assert.rejects(runAdminCourier({},'shop',input()));assert.ok(!f.calls.some(c=>c[0]==='issue'));
  }
 });
 test('additional and replacement retain the existing service idempotency token and are distinct operations',async()=>{
@@ -83,5 +83,11 @@ test('Geniki return uses the existing coupon flow without creating a Shopify ret
 test('a Packing Station reservation blocks admin writes without contacting the carrier',async()=>{
  const f=fixture();f.db.packingStationPending.findUnique=async()=>({id:'reserved'});
  await assert.rejects(runAdminCourier({},'shop',input()),/Packing Station/);assert.equal(f.calls.length,0);
+});
+test('create rechecks active vouchers and refuses issuance even if the preview was stale',async()=>{
+ const f=fixture();await assert.rejects(runAdminCourier({},'shop',input()),/active voucher already exists/);
+ assert.equal(f.calls.length,0);
+ f.shipments[0].status='Cancelled';await runAdminCourier({},'shop',input());
+ assert.equal(f.calls.filter(c=>c[0]==='issue').length,1);
 });
 test.after(async()=>{delete globalThis.__adminCourier;await rm(dir,{recursive:true,force:true});});

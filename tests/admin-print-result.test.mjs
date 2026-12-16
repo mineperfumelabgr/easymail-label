@@ -28,16 +28,17 @@ test('Geniki return result prints the stored coupon rather than the outbound vou
  assert.deepEqual(state.calls.filter(c=>c[0]!=='order'),[['return','RETURN']]);
 });
 await build({entryPoints:['extensions/admin-courier/src/Action.tsx'],outfile:join(dir,'ui.mjs'),bundle:true,format:'esm',platform:'node',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'ui',setup(b){b.onResolve({filter:/^(preact(?:\/.*)?|@shopify\/ui-extensions\/preact|\.\/api)$/},a=>({path:a.path,namespace:'ui'}));b.onLoad({filter:/.*/,namespace:'ui'},a=>({contents:a.path==='preact'?'export const render=node=>{globalThis.__resultUI.root=node;};':a.path==='preact/hooks'?`export const useState=initial=>{const g=globalThis.__resultUI,i=g.index++;if(!(i in g.values))g.values[i]=initial;return [g.values[i],v=>g.values[i]=typeof v==='function'?v(g.values[i]):v];};export const useEffect=fn=>{if(!globalThis.__resultUI.seen){globalThis.__resultUI.effect=fn;globalThis.__resultUI.seen=true;}};`:a.path==='preact/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props});export const jsxs=jsx;`:a.path==='./api'?`export const preview=async()=>globalThis.__resultUI.fixture;export const call=(path,input)=>globalThis.__resultUI.call(path,input);`:'export {};'}));}}]});
-function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(!node||typeof node!=='object')return [];return [node,...nodes(node.props?.children)];}
+function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(!node||typeof node!=='object')return [];if(typeof node.type==='function')return nodes(node.type(node.props));return [node,...nodes(node.props?.children)];}
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null?'':String(node);
 test('batch result print link includes successful vouchers and retains them across retry of failed orders',async()=>{
  const calls=[];
  globalThis.document={body:{}};
- const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[],shipments:[]}))};
+ const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[{id:'fulfillment',numbers:[]}],shipments:[]}))};
  const g=globalThis.__resultUI={values:[],index:0,seen:false,fixture,call:async(path,input)=>{calls.push(input.orderId);if(input.orderId==='o2'&&calls.filter(id=>id==='o2').length===1)throw Error('Refused');return {ok:true,message:'Ready',shipmentId:'issued-'+input.orderId};}};
  const {default:mount}=await import('file://'+join(dir,'ui.mjs'));mount();
  const render=()=>{g.index=0;return nodes(g.root.type());};
  render();g.effect();await new Promise(setImmediate);let tree=render();
+ tree.find(n=>n.type==='s-select'&&n.props.label==='Action').props.onChange({currentTarget:{value:'additional'}});tree=render();
  assert.equal(tree.filter(n=>n.type==='s-button'&&n.props.href?.startsWith('app:/app/admin-voucher-print')).length,0);
  tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
@@ -49,5 +50,25 @@ test('batch result print link includes successful vouchers and retains them acro
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  await tree.find(n=>n.props?.slot==='primary-action').props.onClick();tree=render();
  assert.deepEqual(calls,['o1','o2','o2']);assert.equal(selection().length,2);
+});
+test('Print voucher requires existing-voucher confirmation and creates only missing vouchers in a compact mixed batch',async()=>{
+ const calls=[];
+ const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:n===1?'FULFILLED':'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[],shipments:n===1?[{id:'saved',carrier:'ACS',voucher:'OLD',active:true,status:'Issued'}]:[]}))};
+ const g=globalThis.__resultUI={values:[],index:0,seen:false,fixture,call:async(path,input)=>{calls.push(input);return {ok:true,message:'Ready',shipmentId:'new'};}};
+ const {Actions}=await import('file://'+join(dir,'ui.mjs'));
+ const render=()=>{g.index=0;return nodes(Actions({printMode:true}));};
+ render();g.effect();await new Promise(setImmediate);let tree=render();
+ const button=()=>tree.find(n=>n.type==='s-button'&&text(n).startsWith('Prepare vouchers'));
+ assert.equal(tree[0].type,'s-admin-print-action');assert.equal(tree[0].props.src,undefined);
+ assert.equal(tree.filter(n=>n.type==='s-select'&&n.props.label==='Courier').length,0,'batch rows start collapsed');
+ tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
+ assert.equal(button().props.disabled,true,'global confirmation cannot bypass the existing voucher warning');
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Voucher already exists')).props.onChange({currentTarget:{checked:true}});tree=render();
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
+ assert.equal(button().props.disabled,false);await button().props.onClick();tree=render();
+ assert.deepEqual(calls.map(c=>[c.orderId,c.operation]),[['o2','create']]);
+ const selection=JSON.parse(new URL(tree[0].props.src,'https://app.test').searchParams.get('selection'));
+ assert.deepEqual(selection,[{orderId:'o1',shipmentId:'saved',returnCoupon:false},{orderId:'o2',shipmentId:'new',returnCoupon:false}]);
 });
 test.after(async()=>{delete globalThis.__printResult;delete globalThis.__resultUI;delete globalThis.document;await rm(dir,{recursive:true,force:true});});
