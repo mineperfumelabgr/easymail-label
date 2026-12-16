@@ -5,6 +5,7 @@ import {PAPER} from "../services/thermal-label";
 
 function MobileShippingLabel({result,onPrintEnd,bluetooth}){
   const [url,setUrl]=useState(null),[info,setInfo]=useState(()=>({name:"",connected:false})),[settings,setSettings]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[status,setStatus]=useState("");
+  const [tested,setTested]=useState("");
   const working=useRef(false),mounted=useRef(true);
   useEffect(()=>{
     mounted.current=true;
@@ -26,9 +27,19 @@ function MobileShippingLabel({result,onPrintEnd,bluetooth}){
   }
   async function print(){
     if(!settings)return;
+    if(settings.compression!=="raw"&&settings.verifiedCompression!==settings.compression){setError("First print a compression test and confirm that all three bars appeared.");return;}
     await run(async()=>{
       const sent=await printShippingPdf(result.pdf,settings,s=>{if(mounted.current)setStatus(s);});
       if(mounted.current){setStatus(sent.pages+" label"+(sent.pages===1?"":"s")+" sent · "+(sent.bytes/1024).toFixed(1)+" KB · "+(sent.transferMs/1000).toFixed(1)+"s Bluetooth · "+(sent.prepareMs/1000).toFixed(1)+"s preparation · "+sent.packet+" B packets · "+sent.path+". Check the complete printed label and scan its barcode.");onPrintEnd?.();}
+    });
+  }
+  async function compressionTest(){
+    if(!settings||settings.compression==="raw")return;
+    if(!window.confirm("Print one experimental test label? If no frame and three bars appear, power-cycle the printer and return to Raw before printing a shipment."))return;
+    setTested("");update({verifiedCompression:"raw"});
+    await run(async()=>{
+      const sent=await printShippingPdf(null,settings,s=>{if(mounted.current)setStatus(s);},{test:true});
+      if(mounted.current){setTested(settings.compression);setStatus("LZO test sent · "+sent.bytes+" bytes. Check for the black frame and THREE black bars. If absent or incomplete, power-cycle the printer and switch to Raw.");}
     });
   }
   async function choose(){await run(async()=>{setStatus("Connecting…");const i=await connectPrinter({choose:true,path:settings?.path});if(mounted.current)setStatus("Connected to "+i.name+" · "+(i.path==="fff2"?"FFF2":"Original")+" channel.");});}
@@ -51,10 +62,13 @@ function MobileShippingLabel({result,onPrintEnd,bluetooth}){
         </div><div className="ps-fields">
           <label className="ps-field">Print resolution<select value={settings.dpi} disabled={busy} onChange={e=>update({dpi:Number(e.target.value)})}><option value={300}>300 DPI</option><option value={203}>203 DPI</option></select></label>
           <label className="ps-field">Bluetooth channel<select value={settings.path} disabled={busy} onChange={e=>update({path:e.target.value})}><option value="original">Original (4953)</option><option value="fff2">FFF2 (direct data)</option></select></label>
+          <label className="ps-field">Image encoding<select value={settings.compression} disabled={busy} onChange={e=>{setTested("");update({compression:e.target.value,verifiedCompression:"raw"});}}><option value="raw">Raw (verified)</option><option value="lzo-le">LZO 3 (binary length, test)</option><option value="lzo-ascii">LZO 3 (decimal length, test)</option><option value="lzo-chunks">LZO 4 (chunked, test)</option></select></label>
+          {settings.compression!=="raw"&&<button type="button" className="ps-secondary" onClick={compressionTest} disabled={busy}>Print one compression test</button>}
+          {settings.compression!=="raw"&&tested===settings.compression&&settings.verifiedCompression!==settings.compression&&<button type="button" className="ps-secondary" onClick={()=>update({verifiedCompression:settings.compression})} disabled={busy}>Confirm frame and all 3 bars printed</button>}
           <label className="ps-field">Bluetooth transfer<select value={settings.fast?"fast":"reliable"} disabled={busy} onChange={e=>update({fast:e.target.value==="fast"})}><option value="reliable">Reliable (with confirmation)</option><option value="fast">Fast (test)</option></select></label>
           <label className="ps-field">Bluetooth packet size<select value={settings.packet} disabled={busy} onChange={e=>update({packet:Number(e.target.value)})}>{[20,64,128,180,244,512].map(n=><option key={n} value={n}>{n} bytes{n===180?" (default)":""}</option>)}</select></label>
           <label className="ps-field"><input type="checkbox" checked={settings.flip} disabled={busy} onChange={e=>update({flip:e.target.checked})}/> Rotate output 180°</label>
-        </div><small>Settings are stored on this tablet. After changing channel, tap Connect / change printer to grant both Bluetooth services. Fast mode is experimental: inspect the entire label and scan the barcode. If incomplete, power-cycle the printer and switch to Reliable. Fast mode uses up to 244-byte packets unless a larger limit is reported.</small>
+        </div><small>Settings are stored on this tablet. After changing channel, tap Connect / change printer to grant both Bluetooth services. LZO is experimental: run the compression test first and check all three bars before printing real labels. Fast mode is experimental: inspect the entire label and scan the barcode. If incomplete, power-cycle the printer and switch to Reliable. Fast mode uses up to 244-byte packets unless a larger limit is reported.</small>
       </details>}</>:<p>Direct Bluetooth printing is unavailable. Use the original PDF or Share PDF to print through Android.</p>}
     {status&&<p role="status" className="ps-feedback ps-info">{status}</p>}
     {error&&<p role="alert" className="ps-feedback ps-error">{error}</p>}
@@ -73,5 +87,6 @@ export function ShippingLabelPrint({result,onPrintEnd,standalone=false}){
   if(mode==="desktop")return <PrintDocuments result={result} onPrintEnd={onPrintEnd}/>;
   return <MobileShippingLabel result={result} onPrintEnd={onPrintEnd} bluetooth={mode==="bluetooth"}/>;
 }
+
 
 
