@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>MINE • Bluetooth printer test</title>
+<style>body{margin:0;background:#f4f4f2;color:#151515;font:16px/1.5 system-ui,sans-serif}main{max-width:640px;margin:auto;padding:28px 20px}h1{font-size:25px;margin:6px 0 12px}.brand{font-weight:800;letter-spacing:.18em}section{background:white;border:1px solid #ddd;border-radius:14px;padding:20px;margin-top:16px}button,select,input{font:inherit}button{background:#171717;color:white;border:0;border-radius:9px;padding:12px 16px;min-height:46px;font-weight:650;margin:6px 4px 6px 0}button:disabled{opacity:.42}button.secondary{color:#222;background:#ececeb}select,input[type=text]{box-sizing:border-box;width:100%;border:1px solid #bbb;padding:10px;border-radius:8px;margin:8px 0}label{display:block;margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#f5f5f5;padding:12px;border-radius:8px}#status{font-weight:600;min-height:24px}small{color:#666}</style></head>
+<body><main><div class="brand">MINE</div><h1>Bluetooth printer test</h1><p>Test the VEVOR directly from Chrome. No orders, vouchers or customer data are used.</p>
+<section><p>Power on the printer, load labels and disconnect it from FlashLabel Pro or any other Bluetooth client.</p>
+<label for="additional">Additional service UUID (optional)</label><input id="additional" type="text" placeholder="Leave empty for the first test" autocomplete="off">
+<button id="connect" type="button">Connect printer</button><button id="disconnect" class="secondary" type="button" disabled>Disconnect</button><div id="status" role="status">Not connected.</div></section>
+<section><label for="channel">Printer write channel</label><select id="channel" disabled><option value="">Connect printer first</option></select><label><input id="verified" type="checkbox" disabled> I selected my VEVOR label printer and no other print job is running.</label><button id="test" type="button" disabled>Print one test label</button><small>Uses a short TSPL text-only test; no media size or darkness changes. Delivery of bytes does not confirm physical printing.</small></section>
+<section><h2 style="font-size:18px;margin:0">Diagnostic result</h2><pre id="log" aria-live="polite">Ready.</pre><button id="copy" class="secondary" type="button">Copy result</button></section>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const common=[0xff00,0xfff0,0xffe0,0xfff1,0xfee0,0x18f0,0xfd00,0xffa0,0xffb0,0xffc0,0xffd0,0xffe5,0xffe6,0xfff5,0x180a,"49535343-fe7d-4ae5-8fa9-9fafd205e455","6e400001-b5a3-f393-e0a9-e50e24dcca9e","e7810a71-73ae-499d-8c15-faa9aef0c3f2"];
+let device=null,channels=[],busy=false;
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function log(s){$("log").textContent+="\n"+s;}
+function status(s){$("status").textContent=s;log(s);}
+function buttons(){const connected=!!device?.gatt?.connected; $("connect").disabled=busy||connected; $("disconnect").disabled=busy||!connected; $("channel").disabled=busy||!connected||!channels.length; $("verified").disabled=busy||!connected||!channels.length; $("test").disabled=busy||!connected||!$("verified").checked||$("channel").value==="";}
+function clearChannels(){channels=[];$("channel").replaceChildren(new Option("Select a writable channel",""));$("verified").checked=false;}
+function disconnected(){clearChannels();status("Disconnected.");buttons();}
+function priority(c){const id=c.uuid.toLowerCase();return id.startsWith("0000ffe1")||id.startsWith("0000ff02")||id.startsWith("00002af1")||id.includes("8841-43f4")?0:1;}
+async function connect(){
+  if(!navigator.bluetooth){status("Web Bluetooth is unavailable. Use the latest Chrome on Android, with Bluetooth enabled.");return;}
+  if(busy)return;busy=true;clearChannels();$("log").textContent="Starting discovery...";buttons();
+  try{
+    const extra=$("additional").value.trim().split(/[ ,]+/).filter(Boolean).map(s=>/^0x[0-9a-f]+$/i.test(s)?parseInt(s,16):s);
+    const chosen=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...new Set([...common,...extra])]});
+    device=chosen;device.addEventListener("gattserverdisconnected",disconnected,{once:true});log("Device: "+(device.name||"(unnamed)"));
+    const server=await device.gatt.connect();status("Bluetooth connected. Reading services...");
+    const services=await server.getPrimaryServices();
+    for(const s of services){log("Service "+s.uuid);try{const cs=await s.getCharacteristics();for(const c of cs){const p=["read","write","writeWithoutResponse","notify","indicate"].filter(k=>c.properties[k]);log("  "+c.uuid+" ["+p.join(", ")+"]");if(c.properties.write||c.properties.writeWithoutResponse){channels.push(c);}}}catch(e){log("  Cannot read characteristics: "+e.message);}}
+    channels.sort((a,b)=>priority(a)-priority(b));channels.forEach((c,i)=>$("channel").add(new Option(c.uuid+" · "+c.service.uuid,i)));
+    if(channels.length===1||channels.length>1&&priority(channels[0])<priority(channels[1]))$("channel").value="0";
+    if(!channels.length)status("Connected, but no accessible writable channel. A manufacturer-specific service UUID may be needed.");
+    else status("Connected. Choose the write channel, confirm the printer and print one test label.");
+  }catch(e){status(e.name+": "+e.message);if(device?.gatt?.connected)device.gatt.disconnect();}
+  finally{busy=false;buttons();}
+}
+async function test(){
+  if(busy||!device?.gatt?.connected||!$("verified").checked||$("channel").value==="")return;
+  const c=channels[Number($("channel").value)];if(!c)return;
+  busy=true;buttons();
+  try{
+    // One label; preserve current paper format and density.
+    const data=new TextEncoder().encode('CLS\r\nTEXT 40,40,"3",0,1,1,"MINE BLUETOOTH TEST"\r\nPRINT 1,1\r\n');
+    log("Sending TSPL via "+c.uuid);
+    for(let i=0;i<data.length;i+=20){const chunk=data.slice(i,i+20);if(c.properties.write&&typeof c.writeValueWithResponse==="function")await c.writeValueWithResponse(chunk);else if(c.properties.writeWithoutResponse&&typeof c.writeValueWithoutResponse==="function")await c.writeValueWithoutResponse(chunk);else await c.writeValue(chunk);await pause(45);}
+    status("Test bytes sent. Check whether exactly one label printed. This is not a printing confirmation.");
+  }catch(e){status("Send failed: "+e.name+": "+e.message+". Check the printer before retrying.");}
+  finally{busy=false;$("verified").checked=false;buttons();}
+}
+$("connect").addEventListener("click",connect);$("disconnect").addEventListener("click",()=>device?.gatt?.disconnect());$("channel").addEventListener("change",buttons);$("verified").addEventListener("change",buttons);$("test").addEventListener("click",test);$("copy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("log").textContent);$("copy").textContent="Copied";}catch(e){log("Could not copy: "+e.message);}});buttons();
+</script></body></html>
