@@ -1,12 +1,15 @@
 import {PAPER,dotsFor,fitLabel,labelCommands} from "./thermal-label.js";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
-const SERVICE="49535343-fe7d-4ae5-8fa9-9fafd205e455";
-const TX="49535343-8841-43f4-a8d4-ecbe34729bb3";
+const PATHS={
+  original:{service:"49535343-fe7d-4ae5-8fa9-9fafd205e455",tx:"49535343-8841-43f4-a8d4-ecbe34729bb3",label:"Original"},
+  fff2:{service:"0000fff0-0000-1000-8000-00805f9b34fb",tx:"0000fff2-0000-1000-8000-00805f9b34fb",label:"FFF2"}
+};
+const optionalServices=Object.values(PATHS).map(p=>p.service);
 const STORE="mine-packing-ble-printer-v1";
 const SETTINGS="mine-packing-ble-settings-v1";
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let selected=null,channel=null,printing=false;
+let selected=null,channel=null,channelPath=null,printing=false;
 let pdfjsPromise;
 export function isAndroid(){return typeof navigator!=="undefined"&&/Android/i.test(navigator.userAgent||"");}
 export function supported(){return typeof navigator!=="undefined"&&!!navigator.bluetooth;}
@@ -14,10 +17,10 @@ function localRead(key){try{return JSON.parse(localStorage.getItem(key)||"null")
 function localSave(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{/* private mode */}}
 export function printerSettings(){
   const v=localRead(SETTINGS)||{};
-  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true};
+  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true,path:v.path==="fff2"?"fff2":"original"};
 }
 export function savePrinterSettings(v){localSave(SETTINGS,v);}
-export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected};}
+export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected,path:channelPath};}
 export async function restorePrinter(){
   if(!supported()||selected||typeof navigator.bluetooth.getDevices!=="function")return printerInfo();
   const known=localRead(STORE);
@@ -25,28 +28,36 @@ export async function restorePrinter(){
   try{const devices=await navigator.bluetooth.getDevices();selected=devices.find(d=>d.id===known.id&&/^Y468BT/i.test(d.name||""))||null;}catch{/* chooser is available on tap */}
   return printerInfo();
 }
-export async function connectPrinter({choose=false}={}){
+export async function connectPrinter({choose=false,path=printerSettings().path}={}){
+  path=path==="fff2"?"fff2":"original";
   if(!supported())throw new Error("Bluetooth printing is unavailable in this browser.");
   if(choose&&selected?.gatt?.connected)selected.gatt.disconnect();
   if(choose||!selected){
     // Call directly from the click handler. A chooser requires a user gesture.
-    selected=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"Y468BT"}],optionalServices:[SERVICE]});
-    channel=null;
+    selected=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"Y468BT"}],optionalServices});
+    channel=null;channelPath=null;
   }
   if(!selected||!/^Y468BT/i.test(selected.name||""))throw new Error("Select the VEVOR Y468BT label printer.");
-  if(!selected.gatt?.connected){channel=null;await selected.gatt.connect();}
-  if(!channel){
-    const service=await selected.gatt.getPrimaryService(SERVICE);
-    channel=await service.getCharacteristic(TX);
+  if(!selected.gatt?.connected){channel=null;channelPath=null;await selected.gatt.connect();}
+  if(!channel||channelPath!==path){
+    channel=null;channelPath=null;
+    try{
+      const service=await selected.gatt.getPrimaryService(PATHS[path].service);
+      const tx=await service.getCharacteristic(PATHS[path].tx);
+      if(!tx.properties.write||typeof tx.writeValueWithResponse!=="function")throw new Error("Write with response is unavailable.");
+      channel=tx;channelPath=path;
+    }catch(error){
+      if(selected?.gatt?.connected)selected.gatt.disconnect();
+      throw new Error("Cannot access "+PATHS[path].label+" channel: "+(error?.message||error)+". Tap Connect / change printer and select the Y468BT again to grant access to both services.");
+    }
   }
-  if(!channel.properties.write||typeof channel.writeValueWithResponse!=="function")throw new Error("The confirmed VEVOR write channel is not available.");
   localSave(STORE,{id:selected.id,name:selected.name});
   return printerInfo();
 }
 export function disconnectPrinter(){
   if(printing)throw new Error("Wait until the current print command finishes.");
   if(selected?.gatt?.connected)selected.gatt.disconnect();
-  selected=null;channel=null;
+  selected=null;channel=null;channelPath=null;
   try{localStorage.removeItem(STORE);}catch{}
 }
 async function pdfLibrary(){
@@ -81,11 +92,12 @@ async function rasterCommands(pdfBase64,settings,onProgress){
 }
 export async function printShippingPdf(pdfBase64,settings,onProgress){
   if(printing)throw new Error("A label is already being sent.");
-  printing=true;let attempted=false;
+  printing=true;let attempted=false,sent=0,total=0;
+  const path=settings.path==="fff2"?"fff2":"original";
   try{
     onProgress?.("Connecting to VEVOR…");
     // Permission/chooser is initiated before the first await in this handler.
-    await connectPrinter();
+    await connectPrinter({path});
     onProgress?.("Preparing original courier PDF…");
     const prepareStart=performance.now();
     const jobs=await rasterCommands(pdfBase64,settings,onProgress);
@@ -97,13 +109,13 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
     }
     const limit=Number(selected.gatt.maxWriteWithoutResponseSize);
     const packet=fast?(Number.isFinite(limit)&&limit>=20?Math.min(settings.packet,limit,512):Math.min(settings.packet,244)):settings.packet;
-    const total=jobs.reduce((n,j)=>n+j.length,0);
+    total=jobs.reduce((n,j)=>n+j.length,0);
     const transferStart=performance.now();
-    let sent=0,last=-5;
+    let last=-5;
     for(let i=0;i<jobs.length;i++){
       const bytes=jobs[i];
-      // Send PRINT separately with response after the full bitmap. This is
-      // an ordered transfer, not proof the physical print succeeded.
+      // Keep the entire transfer on the same GATT write method. Mixing
+      // acknowledged and unacknowledged writes can fail on some Android stacks.
       const printCommand=new TextEncoder().encode("PRINT 1,1\r\n");
       const dataEnd=fast?bytes.length-printCommand.length:bytes.length;
       let writes=0;
@@ -117,25 +129,27 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
         }else await channel.writeValueWithResponse(piece);
         sent+=piece.length;
         const pct=Math.floor(sent*100/total);
-        if(pct-last>=5){last=pct;onProgress?.("Sending label "+(i+1)+" / "+jobs.length+" · "+pct+"% · "+(total/1024).toFixed(1)+" KB");}
+        if(pct-last>=5){last=pct;onProgress?.("Sending label "+(i+1)+" / "+jobs.length+" · "+pct+"% · "+(total/1024).toFixed(1)+" KB · "+PATHS[path].label);}
       }
       if(fast){
-        await sleep(50);
-        await channel.writeValueWithResponse(printCommand);
+        await sleep(100);
+        await channel.writeValueWithoutResponse(printCommand);
+        await sleep(100);
         sent+=printCommand.length;
       }
       if(i+1<jobs.length)await sleep(250);
     }
-    return {pages:jobs.length,bytes:total,packet,fast,prepareMs,transferMs:performance.now()-transferStart};
+    return {pages:jobs.length,bytes:total,packet,fast,path:PATHS[path].label,prepareMs,transferMs:performance.now()-transferStart};
   }catch(error){
     const message=error?.message||String(error);
     if(attempted){
       // A partial TSPL bitmap can leave a printer waiting for bytes; never auto-retry.
       if(selected?.gatt?.connected)selected.gatt.disconnect();
-      channel=null;
-      throw new Error("Print transfer interrupted: "+message+". Check for a printed label. Power-cycle the printer before retrying the existing voucher; if needed lower the packet size.");
+      channel=null;channelPath=null;
+      throw new Error("Print transfer interrupted ("+PATHS[path].label+" · "+(sent/1024).toFixed(1)+" / "+(total/1024).toFixed(1)+" KB): "+message+". Check for a printed label. Power-cycle the printer before retrying the existing voucher; switch to Reliable if needed.");
     }
     throw error;
   }finally{printing=false;}
 }
+
 
