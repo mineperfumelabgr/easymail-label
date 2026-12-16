@@ -13,7 +13,7 @@ import {PDFDocument} from "pdf-lib";
 export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 
 export async function packingOrder(admin,id,{allowPickup=false}={}){
-  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{id status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity totalQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}}`,{id});
+  const {data}=await adminGraphql(admin,`query($id:ID!){order(id:$id){id name test sourceName cancelledAt note tags displayFulfillmentStatus shippingLine{deliveryCategory} acs:metafield(namespace:"acs",key:"voucher_number"){value} fulfillments(first:100){id status trackingInfo{number}} fulfillmentOrders(first:10){pageInfo{hasNextPage} nodes{id status deliveryMethod{methodType} assignedLocation{location{id}} lineItems(first:50){pageInfo{hasNextPage} nodes{id remainingQuantity totalQuantity lineItem{id title variantTitle image{url} variant{id}}}}}}}}`,{id});
   const order=data.order;
   if(!order||order.cancelledAt||isPosOrder(order)||(!allowPickup&&isStorePickup(order)))throw new Error("Cancelled, pickup or unavailable order.");
   return order;
@@ -50,12 +50,14 @@ function numbersFor(row){
   if(numbers.length<Number(row.pieces||1))throw new Error("Not all parcel numbers are available.");
   return numbers;
 }
-async function confirmedShipment(admin,shop,pending){
+import {WAIT,finishShipment} from "./packing-fulfillment.server";
+async function confirmedShipment(admin,shop,pending,strict=false){
   const order=await packingOrder(admin,pending.orderId);
   const row=await shipmentFor(shop,order);
   if(!row?.voucher||row.carrier!==pending.carrier)throw new Error("The issued voucher could not be confirmed. Review Prepare Orders.");
   const labels=numbersFor(row);
-  const tracking=new Set(order.fulfillments.flatMap(f=>f.trackingInfo.map(t=>scanCode(t.number))));
+  if(!strict&&[WAIT,"Submitting fulfillment"].includes(row.status))return {row,labels,order};
+  const tracking=new Set(order.fulfillments.filter(f=>f.status!=="CANCELLED").flatMap(f=>f.trackingInfo.map(t=>scanCode(t.number))));
   if(order.displayFulfillmentStatus!=="FULFILLED"||!labels.every(n=>tracking.has(n)))throw new Error("Voucher exists but Shopify fulfillment or tracking is incomplete. Review the existing shipment before continuing.");
   return {row,labels};
 }
@@ -97,7 +99,7 @@ export async function packingOrderSummary(admin,id){
   return data.order;
 }
 
-export async function packingAction(admin,shop,f){
+export async function packingAction(admin,shop,f,{defer=false}={}){
   const intent=String(f.get("intent")||"");
   const employeeId=String(f.get("employee")||"");
   const employee=await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}});
@@ -218,7 +220,7 @@ export async function packingAction(admin,shop,f){
       await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,notesConfirmed:!early,samples:giftSampleCount(lines),wishesConfirmed:!early,pieces})});
     },{isolationLevel:"Serializable"});
     try{
-      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id});
+      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer});
       const warnings=[];
       try{await orderTag(admin,id,carrier.toUpperCase()+"_LABEL_ERROR",false);}catch(e){warnings.push(e.message);}
       if(row.preparedBy)try{await orderTag(admin,id,row.preparedBy,true);}catch(e){warnings.push(e.message);}
@@ -270,6 +272,11 @@ export async function packingAction(admin,shop,f){
     if(result.error)return {error:result.error};
     const where={shop,id:pending.id,state:"label",updatedAt:pending.updatedAt};
     if(result.complete){
+      if([WAIT,"Submitting fulfillment"].includes(row.status)){
+        await finishShipment(admin,row,await packingOrder(admin,pending.orderId),labels);
+        const confirmed=await confirmedShipment(admin,shop,pending,true);
+        if(confirmed.row.id!==row.id)throw new Error("Shipment changed. Review before continuing.");
+      }
       await db.$transaction(async tx=>{
         const deleted=await tx.packingStationPending.deleteMany({where});
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
@@ -283,4 +290,5 @@ export async function packingAction(admin,shop,f){
   }
   throw new Error("Unknown packing action.");
 }
+
 

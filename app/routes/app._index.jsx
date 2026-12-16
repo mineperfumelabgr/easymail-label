@@ -1,4 +1,5 @@
 import {dailyAcsLabels} from "../services/acs-daily.server";
+import {cancelPackingShipment,WAIT} from "../services/packing-fulfillment.server";
 import {cancelAcsLabel} from "../services/acs-cancellation.server";
 import {runAcsTrackingSync} from "../services/acs-tracking-sync.server";
 import {printAcsPickupList,getAcsPickupLists, extractPickupLists, issueAcsPickupList, extractIssuePickupListResult, makeAcsPickupListPdfUrl} from "../services/acs.server";
@@ -407,6 +408,8 @@ export async function action({ request }) {
         if(isCourierTestShop(shop))throw new Error("ACS operations are disabled in the test store.");
         if(rowCancel){
           if(row.status==="Cancelled")throw new Error("Voucher already cancelled");
+          const cancelled=await cancelPackingShipment(row,()=>cancelAcsLabel(admin,row.voucher,row.sourceOrderId||row.orderId));
+          if(cancelled){messages.push(row.orderName+" · "+cancelled);continue;}
           const message=await cancelAcsLabel(admin,row.voucher,row.sourceOrderId||row.orderId);
           if(row.manualId)await db.acsManualShipment.deleteMany({where:{shop,id:row.manualId}});
           else if(!row.id.startsWith("legacy:"))await db.courierShipment.updateMany({where:{shop,id:row.id},data:{status:"Cancelled"}});
@@ -426,13 +429,15 @@ export async function action({ request }) {
       if (rowCancel || intent === "cancel") {
         if (!rowCancel && f.get("confirmCancel") !== "on")
           throw new Error("Confirm cancellation first");
+        const cancelled=await cancelPackingShipment(row,async()=>{await api.cancel(key,row.jobId);});
+        if(cancelled){messages.push(row.orderName+" · "+cancelled);continue;}
         await api.cancel(key, row.jobId);
         await db.courierShipment.update({
           where: { id: row.id },
           data: { status: "Cancelled" },
         });
       } else if (intent === "refresh") {
-        if (["Cancelled","Superseded","Submitting fulfillment","Label issued"].includes(row.status))
+        if ([WAIT,"Packing cancellation pending","Cancelled","Superseded","Submitting fulfillment","Label issued"].includes(row.status))
           throw new Error("Shipment not ready for tracking");
         const r = await readGenikiTracking(api,key,row);
         if(r.Status)await syncGenikiFulfillment(admin,row,r);
@@ -747,3 +752,4 @@ export default function Workspace() {
     </main>
   );
 }
+

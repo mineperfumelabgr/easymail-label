@@ -19,6 +19,7 @@ export async function rulesFor(shop) {
   };
 }
 
+import {WAIT} from "./packing-fulfillment.server";
 export async function issue(admin, shop, orderId, carrier, weight, options = {}) {
   if (!["ACS", "Geniki"].includes(carrier)) throw new Error("Choose a courier");
   const reservation=await db.packingStationPending.findUnique({where:{shop_orderId:{shop,orderId}},select:{id:true,state:true}});
@@ -77,6 +78,8 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
     row = null;
     }
   }
+  const deferred=Boolean(options.packingSessionId&&options.defer);
+  if(deferred&&row)throw new Error("Review existing shipment first.");
   if (row?.voucher && (carrier === "ACS" || row.fulfillmentId)) return row;
   const api = testShipment ? genikiSandbox : genikiLive;
   let key;
@@ -135,6 +138,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
       throw new Error("Check the earlier ACS request before retrying");
     let submitted=false;
     const r = await createOrReuseAcsLabel({
+      deferPacking:deferred,
       beforeSubmit:()=>{submitted=true},
       admin,
       orderGid: orderId,
@@ -149,7 +153,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
       data: {
         voucher: r.voucherNumber,
         labels: r.shipmentNumbers,
-        status: r.message,
+        status: deferred?WAIT:r.message,
       },
     });
   }
@@ -194,10 +198,11 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
         voucher,
         jobId: String(jobId),
         labels,
-        status: "Label issued",
+        status: deferred?WAIT:"Label issued",
       },
     });
   }
+  if(deferred)return row;
   const match = order.fulfillments.find((f) =>
     f.trackingInfo.some((t) => t.number === row.voucher),
   );
@@ -243,3 +248,4 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
     },
   });
 }
+

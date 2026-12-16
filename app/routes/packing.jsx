@@ -70,7 +70,7 @@ export async function action({request}){
   form.set("employee",identity.employee.id);
   try{
     const admin=await packingAdmin(identity);
-    return reply(operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form));
+    return reply(operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }
 function LoginScreen({mode,deviceName}){
@@ -118,4 +118,5 @@ export default function PackingWeb(){
   },[]);
   return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
+
 

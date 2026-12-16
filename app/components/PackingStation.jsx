@@ -274,7 +274,7 @@ function PendingLabel({pending,fetcher,employee,standalone,task,direct,printing}
     {result?.error&&<p className="ps-feedback ps-error" role="alert">{result.error}</p>}
     {result?.warnings?.length>0&&<p role="status">{result.warnings.join(" · ")}</p>}
     {pending.state==="label"?<>
-      <div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/> Voucher issued · Shopify fulfillment confirmed</div>
+      <div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/> Voucher issued · Scan all labels to complete the order</div>
       {!direct&&result?.pdf&&<ShippingLabelPrint result={!direct&&result} standalone={standalone} onPrintEnd={()=>input.current?.focus()}/>}
       {!ready?<Finish task={task}/>:<>
       <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">FINAL CHECK</p><strong>Shipping labels verified</strong></div><strong>{verified.length}<span> / {labels.length}</span></strong></div><progress max={labels.length||1} value={verified.length}/></div>
@@ -400,4 +400,5 @@ export default function PackingStation({standalone=false}){
     </section>}
   </main>;
 }
+
 
