@@ -14,7 +14,7 @@ function localRead(key){try{return JSON.parse(localStorage.getItem(key)||"null")
 function localSave(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{/* private mode */}}
 export function printerSettings(){
   const v=localRead(SETTINGS)||{};
-  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip};
+  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true};
 }
 export function savePrinterSettings(v){localSave(SETTINGS,v);}
 export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected};}
@@ -87,23 +87,46 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
     // Permission/chooser is initiated before the first await in this handler.
     await connectPrinter();
     onProgress?.("Preparing original courier PDF…");
+    const prepareStart=performance.now();
     const jobs=await rasterCommands(pdfBase64,settings,onProgress);
+    const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
+    const fast=settings.fast===true;
+    if(fast&&(!channel.properties.writeWithoutResponse||typeof channel.writeValueWithoutResponse!=="function")){
+      throw new Error("Fast Bluetooth is not available on this printer. Select Reliable mode.");
+    }
     const limit=Number(selected.gatt.maxWriteWithoutResponseSize);
-    const packet=Number.isFinite(limit)&&limit>=20?Math.min(settings.packet,limit,512):settings.packet;
+    const packet=fast?(Number.isFinite(limit)&&limit>=20?Math.min(settings.packet,limit,512):Math.min(settings.packet,244)):settings.packet;
     const total=jobs.reduce((n,j)=>n+j.length,0);
-    let sent=0,last=0;
+    const transferStart=performance.now();
+    let sent=0,last=-5;
     for(let i=0;i<jobs.length;i++){
       const bytes=jobs[i];
-      for(let offset=0;offset<bytes.length;offset+=packet){
-        const piece=bytes.subarray(offset,Math.min(offset+packet,bytes.length));
-        attempted=true;await channel.writeValueWithResponse(piece);sent+=piece.length;
+      // Send PRINT separately with response after the full bitmap. This is
+      // an ordered transfer, not proof the physical print succeeded.
+      const printCommand=new TextEncoder().encode("PRINT 1,1\r\n");
+      const dataEnd=fast?bytes.length-printCommand.length:bytes.length;
+      let writes=0;
+      for(let offset=0;offset<dataEnd;offset+=packet){
+        const piece=bytes.subarray(offset,Math.min(offset+packet,dataEnd));
+        attempted=true;
+        if(fast){
+          await channel.writeValueWithoutResponse(piece);
+          // Bounded bursts give the printer receive buffer time to drain.
+          if(++writes%8===0)await sleep(12);
+        }else await channel.writeValueWithResponse(piece);
+        sent+=piece.length;
         const pct=Math.floor(sent*100/total);
-        if(pct!==last){last=pct;onProgress?.("Sending label "+(i+1)+" / "+jobs.length+" · "+pct+"%");}
+        if(pct-last>=5){last=pct;onProgress?.("Sending label "+(i+1)+" / "+jobs.length+" · "+pct+"% · "+(total/1024).toFixed(1)+" KB");}
+      }
+      if(fast){
+        await sleep(50);
+        await channel.writeValueWithResponse(printCommand);
+        sent+=printCommand.length;
       }
       if(i+1<jobs.length)await sleep(250);
     }
-    return {pages:jobs.length,bytes:total,packet};
+    return {pages:jobs.length,bytes:total,packet,fast,prepareMs,transferMs:performance.now()-transferStart};
   }catch(error){
     const message=error?.message||String(error);
     if(attempted){
@@ -115,3 +138,4 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
     throw error;
   }finally{printing=false;}
 }
+
