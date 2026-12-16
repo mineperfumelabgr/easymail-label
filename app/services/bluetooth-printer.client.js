@@ -1,4 +1,4 @@
-import {PAPER,dotsFor,fitLabel,labelCommands} from "./thermal-label.js";
+import {PAPER,dotsFor,fitLabel,labelCommands,compressionTestCommands,COMPRESSIONS} from "./thermal-label.js";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 const PATHS={
@@ -17,7 +17,7 @@ function localRead(key){try{return JSON.parse(localStorage.getItem(key)||"null")
 function localSave(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{/* private mode */}}
 export function printerSettings(){
   const v=localRead(SETTINGS)||{};
-  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true,path:v.path==="fff2"?"fff2":"original"};
+  return {dpi:v.dpi===203?203:300,packet:[20,64,128,180,244,512].includes(v.packet)?v.packet:180,flip:!!v.flip,fast:v.fast===true,path:v.path==="fff2"?"fff2":"original",compression:COMPRESSIONS.includes(v.compression)?v.compression:"raw",verifiedCompression:COMPRESSIONS.includes(v.verifiedCompression)?v.verifiedCompression:"raw"};
 }
 export function savePrinterSettings(v){localSave(SETTINGS,v);}
 export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected,path:channelPath};}
@@ -84,13 +84,13 @@ async function rasterCommands(pdfBase64,settings,onProgress){
         const ctx=canvas.getContext("2d",{willReadFrequently:true});
         if(!ctx)throw new Error("Could not render label.");
         await page.render({canvas,viewport:vp,transform:[1,0,0,1,fit.dx,fit.dy],background:"#ffffff",intent:"print"}).promise;
-        jobs.push(labelCommands({rgba:ctx.getImageData(0,0,width,height).data,width,height,dpi:settings.dpi,flip:settings.flip}));
+        jobs.push(labelCommands({rgba:ctx.getImageData(0,0,width,height).data,width,height,dpi:settings.dpi,flip:settings.flip,compression:settings.compression||"raw"}));
       }finally{canvas.width=0;canvas.height=0;page.cleanup();}
     }
     return jobs;
   }finally{await task.destroy();}
 }
-export async function printShippingPdf(pdfBase64,settings,onProgress){
+export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false}={}){
   if(printing)throw new Error("A label is already being sent.");
   printing=true;let attempted=false,sent=0,total=0;
   const path=settings.path==="fff2"?"fff2":"original";
@@ -100,7 +100,7 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
     await connectPrinter({path});
     onProgress?.("Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=test?[compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;
@@ -151,5 +151,6 @@ export async function printShippingPdf(pdfBase64,settings,onProgress){
     throw error;
   }finally{printing=false;}
 }
+
 
 
