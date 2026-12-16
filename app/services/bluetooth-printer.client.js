@@ -1,5 +1,5 @@
 import {PAPER,dotsFor,fitLabel,labelCommands} from "./thermal-label.js";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 const SERVICE="49535343-fe7d-4ae5-8fa9-9fafd205e455";
 const TX="49535343-8841-43f4-a8d4-ecbe34729bb3";
@@ -50,7 +50,7 @@ export function disconnectPrinter(){
   try{localStorage.removeItem(STORE);}catch{}
 }
 async function pdfLibrary(){
-  if(!pdfjsPromise)pdfjsPromise=import("pdfjs-dist/build/pdf.mjs").then(lib=>{lib.GlobalWorkerOptions.workerSrc=workerUrl;return lib;});
+  if(!pdfjsPromise)pdfjsPromise=import("pdfjs-dist/legacy/build/pdf.mjs").then(lib=>{lib.GlobalWorkerOptions.workerSrc=workerUrl;return lib;});
   try{return await pdfjsPromise;}catch(e){pdfjsPromise=null;throw e;}
 }
 async function rasterCommands(pdfBase64,settings,onProgress){
