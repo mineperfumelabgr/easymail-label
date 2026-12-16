@@ -14,6 +14,10 @@ Select the exact existing voucher for cancellation/replacement, and the active S
 
 Each selected order is submitted separately. One error does not abort later orders. Results stay visible. Review/retry selects unsuccessful orders only and retains their UUIDs. Ambiguous carrier requests remain subject to the existing reconciliation guards; retrying never automatically creates a fresh operation UUID.
 
+## Print the voucher just created
+
+Successful create, replacement, additional-voucher and Geniki-return results show an Open / print button. It links to an authenticated app preview for the exact saved shipment IDs; successful results remain included after retrying unsuccessful orders. The preview reuses the read-only voucher PDF service and the existing print component, including a manual print button if the browser blocks automatic printing. Cancellation results do not offer a print link.
+
 ## Reprint vouchers
 
 `admin-courier-print` (single order) and `admin-courier-print-bulk` (selected orders) appear in the Print menu for individual orders and bulk selections. It allows explicitly choosing one or more existing vouchers, including return coupons, up to 50 records per preview. All parcel pages for each record are merged into one PDF. This authenticated, non-cached read route never issues vouchers or changes fulfillment.
