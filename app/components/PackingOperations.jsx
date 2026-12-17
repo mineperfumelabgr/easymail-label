@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from "react";
 import {Form,Link,useFetcher,useLoaderData} from "react-router";
-import {prepareA4,printShippingPdf,printerSettings,warmPrinter,printerInfo} from "../services/bluetooth-printer.client";
+import {printShippingPdf,printerSettings,warmPrinter,printerInfo} from "../services/bluetooth-printer.client";
 import {ShippingLabelPrint} from "./BluetoothShippingLabel";
 import {manualReasons} from "../services/packing-station";
 
@@ -32,29 +32,6 @@ export function AuditHistory({entries=[],query="",admin=false}){
     </article>})}
   </section>;
 }
-function ListPrint({result}){
-  const [ready,setReady]=useState(null),[error,fail]=useState("");
-  const target=useRef(null),sheet=useRef(null);
-  useEffect(()=>{
-    let live=true;
-    const pages=document.createElement("div");
-    pages.id="mine-list-a4";pages.style.display="none";
-    document.body.appendChild(pages);
-    setReady(false);fail("");
-    prepareA4(result.pdf,pages).then(()=>{if(live){setReady(result);target.current?.scrollIntoView({block:"center"});if(result.quickPrint)print();}}).catch(e=>{if(live)fail(e.message);});
-    return ()=>{live=false;pages.remove();sheet.current?.remove();};
-  },[result]);
-  function print(){
-    const style=document.createElement("style");
-    style.textContent="@page{size:A4 portrait;margin:6mm}@media print{html,body{height:auto!important;overflow:visible!important;margin:0!important;padding:0!important;background:white!important}body>*:not(#mine-list-a4){display:none!important}body>#mine-list-a4{display:block!important}#mine-list-a4 img{display:block;width:100%;height:283mm;object-fit:contain;break-after:page;break-inside:avoid}#mine-list-a4 img:last-child{break-after:auto}}";
-    sheet.current?.remove();sheet.current=style;
-    document.head.appendChild(style);
-    window.addEventListener("afterprint",()=>style.remove(),{once:true});
-    window.print();
-  }
-  return error?<p role="alert">{error}</p>:<button type="button" ref={target} disabled={ready!==result} onClick={print}>{ready===result?"Print A4 · "+result.documentName:"Preparing A4…"}</button>;
-}
-
 function Handover({handover}){
   const fetcher=useFetcher(),busy=fetcher.state!=="idle",d=handover;
   const [confirm,setConfirm]=useState("");
@@ -78,6 +55,8 @@ function Handover({handover}){
     fetcher.submit({intent,carrier,key:v.key,voucher:v.voucher,date:d.date,confirmed:"yes"},{method:"post"});
   }
   const send=(intent,number)=>{setConfirm("");fetcher.submit({intent,date:d.date,confirmed:"yes",...(number?{number}:{})},{method:"post"});};
+  const fresh=fetcher.data?.issuedNumber;
+  const lists=[...new Map([...(fresh?[{pickupListNo:fresh}]:[]),...d.acs.lists].map(l=>[String(l.pickupListNo),l])).values()];
   const cards=[["ACS",d.acs,"Pickup date","acsGenerate"],["Geniki",d.geniki,"Voucher creation date","genikiFinalize"]];
   return <section className="ps-panel po-panel" style={{minHeight:"calc(100dvh - 24px)",scrollMarginTop:8}}><div className="ps-section-heading"><h2>Daily Handover</h2></div>
     <Form method="get" className="po-search"><input type="hidden" name="view" value="handover"/><label className="ps-field">Date<input type="date" name="date" defaultValue={d.date} max={d.today} required/></label><button className="ps-secondary">Show date</button></Form>
@@ -86,7 +65,7 @@ function Handover({handover}){
     {fetcher.data?.message&&<p className="ps-feedback ps-success" role="status">{fetcher.data.message}</p>}
     {fetcher.data?.warnings?.length>0&&<div className="ps-feedback ps-error"><strong>ACS reported unprinted vouchers</strong>{fetcher.data.warnings.map(x=><p key={x}>{x}</p>)}</div>}
     {notice&&<p role="status">{notice}</p>}
-    {fetcher.data?.pdf&&!fetcher.data.thermal&&<ListPrint result={fetcher.data}/>}
+
     <div className="po-couriers">{cards.map(([name,card,basis,intent])=>{const blocked=card.blocked?.length||card.future?.length||card.warning||["issuing","review"].includes(card.lock);return <article className="po-courier" key={name}><div className="po-event-head"><h2 style={{color:name==="ACS"?"#af232c":"#174d94"}}>{name}</h2><span>{basis} · {d.date}</span></div>
       <details className="po-vouchers">
         <summary style={{cursor:"pointer",padding:"14px",borderRadius:10,background:"#eaf1fa",color:"#172536",fontSize:18,fontWeight:700}}>Vouchers · {card.vouchers.length}</summary>
@@ -103,8 +82,14 @@ function Handover({handover}){
       {card.blocked?.length>0&&<div className="ps-feedback ps-error"><strong>Finish shipping label checks first</strong>{card.blocked.map(r=><p key={r.orderName}>{r.orderName} · {r.state}</p>)}</div>}
       {card.future?.length>0&&<div className="ps-feedback ps-info"><strong>Future pickup in this creation day</strong>{card.future.map(r=><p key={r.orderName}>{r.orderName} · {r.pickupDate}</p>)}<p>Geniki closes by creation date. Select this creation date again when every parcel is ready for collection.</p></div>}
       {["issuing","review"].includes(card.lock)&&<p className="ps-feedback ps-error">Previous request needs review in Shopify. Do not send it again before checking.</p>}
-      {name==="ACS"&&card.lists?.length>0&&<div className="po-lists"><strong>Existing pickup lists</strong>{card.lists.map(l=><div key={l.pickupListNo}><span>#{l.pickupListNo} · {l.listVouchersCount} vouchers</span><button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("acsPrintList",l.pickupListNo)}>Print A4</button></div>)}</div>}
-      <button type="button" disabled={busy||!!blocked||!card.orders||(name==="ACS"&&d.sandbox)||(name==="Geniki"&&!!card.record&&!card.newAfterClose)} onClick={()=>setConfirm(name)}>{name==="ACS"?(card.lists?.length?"Generate additional ACS list":"Generate ACS list"):(card.record?(card.newAfterClose?"Finalize newer Geniki vouchers":"Already finalized"):"Finalize Geniki handover")}</button>
+      {name==="ACS"&&lists.length>0&&<section aria-label="ACS pickup lists">
+        <h3>ACS pickup lists</h3>
+        {lists.map(l=><div key={l.pickupListNo} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"10px 0",borderTop:"1px solid #dfe5ec"}}>
+          <span><strong>#{l.pickupListNo}</strong>{l.listVouchersCount!=null?" · "+l.listVouchersCount+" vouchers":""}</span>
+          <a target="_blank" rel="noopener" style={{background:"#172536",color:"white",borderRadius:8,padding:"12px 16px",fontWeight:650,textDecoration:"none"}} aria-label={"Print A4 ACS "+l.pickupListNo} href={"/packing-acs-list?"+new URLSearchParams({number:l.pickupListNo,date:d.date})}>Print A4</a>
+        </div>)}
+      </section>}
+      <button type="button" disabled={busy||!!blocked||!card.orders||(name==="ACS"&&d.sandbox)||(name==="Geniki"&&!!card.record&&!card.newAfterClose)} onClick={()=>setConfirm(name)}>{name==="ACS"?(lists.length?"Generate additional ACS list":"Generate ACS list"):(card.record?(card.newAfterClose?"Finalize newer Geniki vouchers":"Already finalized"):"Finalize Geniki handover")}</button>
       {confirm===name&&<div className="ps-skip"><strong>Confirm {name} handover for {d.date}?</strong><p>Check that all parcels are physically ready. Previously issued lists can be reprinted without a new closure.</p><div className="ps-actions"><button type="button" disabled={busy} onClick={()=>send(intent)}>Confirm handover</button><button type="button" className="ps-secondary" onClick={()=>setConfirm("")}>Cancel</button></div></div>}
     </article>})}</div>
     <small>Counts reflect records available to this app, including manual/legacy ACS where available. Carrier acceptance is not proof of physical pickup. Geniki closes all pending jobs created on the selected date.</small>

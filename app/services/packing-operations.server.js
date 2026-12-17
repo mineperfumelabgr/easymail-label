@@ -86,7 +86,7 @@ export async function operationsAction(admin,identity,form){
     return {pdf,documentName:"Shipping label",message:"Existing voucher retrieved; no new shipment created."};
   }
   if(!validDay(date)||date>packingToday())throw new Error("Choose today or a past handover date.");
-  const data=await loadHandover(admin,shop,date);
+  const data=intent==="acsPrintList"?null:await loadHandover(admin,shop,date);
   if(intent==="voucherCopy"||intent==="voucherCancel"){
     const carrier=String(form.get("carrier"));
     const card=carrier==="ACS"?data.acs:carrier==="Geniki"?data.geniki:null;
@@ -139,12 +139,14 @@ export async function operationsAction(admin,identity,form){
     }
   }
   if(intent==="acsPrintList"){
-    if(data.sandbox)throw new Error("ACS is disabled in the test store.");
+    if(isCourierTestShop(shop))throw new Error("ACS is disabled in the test store.");
     const number=String(form.get("number")||"");
-    if(!data.acs.lists.some(l=>l.pickupListNo===number))throw new Error("Pickup list not found for this date.");
+    if(!/^\d+$/.test(number))throw new Error("Invalid number.");
+    const issued=await db.packingAudit.findFirst({where:{shop,action:"handover",carrier:"ACS",pickupDate:date,details:{path:["number"],equals:number}},select:{id:true}});
+    if(!issued&&!extractPickupLists(await getAcsPickupLists(date)).some(l=>String(l.pickupListNo)===number))throw new Error("Pickup list not found for this date.");
     const result=await acsPdf(number,date);
     await db.packingAudit.create({data:audit(identity,"handover_reprint",{number},{carrier:"ACS",pickupDate:date})});
-    return {...result,quickPrint:true};
+    return result;
   }
   const carrier=intent==="acsGenerate"?"ACS":intent==="genikiFinalize"?"Geniki":null;
   if(!carrier)throw new Error("Unknown operation.");
@@ -171,8 +173,7 @@ export async function operationsAction(admin,identity,form){
     throw new Error("Handover requires review: "+e.message+" Check Shopify Daily Labels before retrying.");
   }
   if(carrier==="Geniki")return {message:result.messages.join(" ")};
-  try{return {...await acsPdf(result.pickupListNo,date),message:"ACS pickup list "+result.pickupListNo+" issued.",warnings:result.unprintedVouchers||[]};}
-  catch(e){return {error:"ACS list "+result.pickupListNo+" was issued. Reprint it from the existing lists. "+e.message};}
+  return {issuedNumber:String(result.pickupListNo),message:"ACS pickup list "+result.pickupListNo+" issued.",warnings:result.unprintedVouchers||[]};
 }
 function foldName(value){
   return String(value||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/ς/g,"σ").trim();
