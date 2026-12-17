@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {Form,Link,useFetcher,useLoaderData} from "react-router";
 import {PrintDocuments} from "./PrintDocuments";
 import {ShippingLabelPrint} from "./BluetoothShippingLabel";
@@ -7,19 +7,19 @@ import {manualReasons} from "../services/packing-station";
 const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/Athens",dateStyle:"short",timeStyle:"short"}):"—";
 export function OperationsNav({view,activeBatch=false}){
   const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"],["printer","Printer settings","⚙"]];
-  return <nav className="po-nav" aria-label="Warehouse navigation">{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(activeBatch&&key!==view&&!window.confirm("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated."))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
+  return <nav className="po-nav" aria-label="Warehouse navigation">{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(key===view&&["handover","history"].includes(view)){e.preventDefault();document.querySelector(".po-operations .po-panel")?.scrollIntoView({block:"start"});return;}if(activeBatch&&key!==view&&!window.confirm("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated."))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
 }
 function Metric({label,value,description}){
   return <div className="po-metric"><small>{label}</small><strong>{value}</strong><span>{description}</span></div>;
 }
 export function AuditHistory({entries=[],query="",admin=false}){
   const fetcher=useFetcher(),busy=fetcher.state!=="idle";
-  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Operational history</h2><span>Last 90 days · latest 150 matching events</span></div>
-    <Form method="get" className="po-search"><input type="hidden" name="view" value="history"/><input name="q" defaultValue={query} placeholder="Order, voucher or operator" aria-label="Search history"/><button className="ps-secondary">Search</button></Form>
+  return <section className="ps-panel po-panel" style={{minHeight:"calc(100dvh - 24px)",scrollMarginTop:8}}><div className="ps-section-heading"><h2>Operational history</h2><span>Last 90 days · latest 150 matching events</span></div>
+    <Form method="get" className="po-search"><input type="hidden" name="view" value="history"/><input name="q" defaultValue={query} placeholder="Order, customer, voucher or operator" aria-label="Search history"/><button className="ps-secondary">Search</button></Form>
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}{fetcher.data?.message&&<p className="ps-feedback ps-success">{fetcher.data.message}</p>}
     {fetcher.data?.pdf&&<ShippingLabelPrint result={fetcher.data} standalone/>}
     {!entries.length&&<p>No matching recorded operations. History starts when this update is installed.</p>}
-    {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:e.details?.pickup?"Ready for store pickup":"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
+    {entries.map(e=>{const check=e.productCheck?.details|| (e.action==="product_check"?e.details:null),manual=Array.isArray(check?.manual)?check.manual:[];const labels={product_check:"Product checks submitted",completed:e.details?.pickup?"Ready for store pickup":"Shipping labels verified",assign:"Batch assigned",skip:"Order skipped",release:"Order released",release_batch:"Batch released",reprint:"Existing label retrieved",handover:"Handover confirmed",handover_reprint:"Pickup list retrieved"};return <article key={e.id} className="po-event"><div className="po-event-head"><strong>{e.orderName||e.carrier||labels[e.action]||e.action}{e.customerName&&" · "+e.customerName}</strong><span>{formatTime(e.createdAt)}</span></div><div className="po-event-meta">{labels[e.action]||e.action} · {e.employeeName}{e.carrier&&e.orderName?" · "+e.carrier:""}{e.pickupDate?" · Date "+e.pickupDate:""}</div>
       {check&&<p className={manual.length?"po-warning":"po-good"}>{check.scanned||0} scanned · {manual.length} manual</p>}
       {manual.length>0&&<details><summary>Manual verification details ({manual.length})</summary>{manual.map((m,i)=><p key={i}>{m.title} {m.variantTitle} — {manualReasons[m.reason]||m.reason}</p>)}</details>}
       {e.action==="assign"&&<details><summary>{e.details?.orders?.length||0} orders · Pickup {e.details?.pickupDate}</summary><p>{e.details?.orders?.join(", ")}</p></details>}
@@ -37,7 +37,7 @@ function Handover({handover}){
   const [confirm,setConfirm]=useState("");
   const send=(intent,number)=>{setConfirm("");fetcher.submit({intent,date:d.date,confirmed:"yes",...(number?{number}:{})},{method:"post"});};
   const cards=[["ACS",d.acs,"Pickup date","acsGenerate"],["Geniki",d.geniki,"Voucher creation date","genikiFinalize"]];
-  return <section className="ps-panel po-panel"><div className="ps-section-heading"><h2>Daily Handover</h2></div>
+  return <section className="ps-panel po-panel" style={{minHeight:"calc(100dvh - 24px)",scrollMarginTop:8}}><div className="ps-section-heading"><h2>Daily Handover</h2></div>
     <Form method="get" className="po-search"><input type="hidden" name="view" value="handover"/><label className="ps-field">Date<input type="date" name="date" defaultValue={d.date} max={d.today} required/></label><button className="ps-secondary">Show date</button></Form>
     {d.sandbox&&<p className="ps-feedback ps-info">Test store · no live ACS requests</p>}
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
@@ -61,6 +61,13 @@ function Handover({handover}){
 }
 export default function PackingOperations(){
   const page=useLoaderData(),fetcher=useFetcher();
+  useEffect(()=>{
+    if(!["handover","history"].includes(page.view))return;
+    const frame=requestAnimationFrame(()=>{
+      document.querySelector(".po-operations .po-panel")?.scrollIntoView({block:"start"});
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[page.view,page.query,page.handover?.date]);
   return <main className="packing-station ps-standalone po-operations">
     <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
     <OperationsNav view={page.view}/>
