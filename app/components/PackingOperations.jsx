@@ -57,9 +57,31 @@ function Handover({handover}){
   const send=(intent,number)=>{setConfirm("");fetcher.submit({intent,date:d.date,confirmed:"yes",...(number?{number}:{})},{method:"post"});};
   const fresh=fetcher.data?.issuedNumber;
   const lists=[...new Map([...(fresh?[{pickupListNo:fresh}]:[]),...d.acs.lists].map(l=>[String(l.pickupListNo),l])).values()];
+  const [android,setAndroid]=useState(false),[dismiss,close]=useState(null);
+  useEffect(()=>setAndroid(/Android/i.test(navigator.userAgent)),[]);
+  const issue=!!d.acs.orders&&!lists.length&&!d.acs.last&&!d.sandbox;
+  const finalize=!!d.geniki.orders&&(!d.geniki.record||!!d.geniki.newAfterClose);
+  const blockedDay=busy||printing||d.queued||(!issue&&!finalize)||(issue&&!android)||d.acs.warning||d.geniki.future.length||[d.acs,d.geniki].some(c=>c.blocked.length||["review","issuing"].includes(c.lock));
+  function closeDay(){
+    if(blockedDay)return;
+    const job=issue?Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,"0")).join(""):"";
+    setConfirm("");
+    fetcher.submit({intent:"closeDay",date:d.date,confirmed:"yes",job,issue:issue?"yes":"no",finalize:finalize?"yes":"no"},{method:"post"});
+    if(issue)window.location.href="intent://print?key="+job+"#Intent;scheme=minebrother;package=gr.mineperfumelab.brother;end";
+  }
   const cards=[["ACS",d.acs,"Pickup date","acsGenerate"],["Geniki",d.geniki,"Voucher creation date","genikiFinalize"]];
   return <section className="ps-panel po-panel" style={{minHeight:"calc(100dvh - 24px)",scrollMarginTop:8}}><div className="ps-section-heading"><h2>Daily Handover</h2></div>
     <Form method="get" className="po-search"><input type="hidden" name="view" value="handover"/><label className="ps-field">Date<input type="date" name="date" defaultValue={d.date} max={d.today} required/></label><button className="ps-secondary">Show date</button></Form>
+    <div style={{background:"#eef4ff",padding:16,borderRadius:14,margin:"14px 0"}}>
+      <strong>{issue?"ACS · Generate & print A4":d.acs.orders?"ACS · Existing list, use ACS below for additions":"ACS · No vouchers"} &nbsp; / &nbsp; {finalize?"Geniki · Finalize":"Geniki · Nothing pending"}</strong>
+      {!!d.queued&&<p>Complete or release {d.queued} assigned orders before closing both couriers.</p>}
+      {issue&&!android&&<p>Use the Android station for automatic A4 printing.</p>}
+      {confirm==="day"?<div><p>Confirm {d.date}? All parcels must be physically ready. Courier closures cannot be undone here.</p>
+      <button disabled={!!blockedDay} onClick={closeDay}>Confirm closure</button> <button className="ps-secondary" onClick={()=>setConfirm("")}>Cancel</button></div>:
+      <div style={{marginTop:10}}><button className="ps-primary" disabled={!!blockedDay} onClick={()=>setConfirm("day")}>Close shipping day</button></div>}
+      {busy&&fetcher.formData?.get("intent")==="closeDay"&&<p role="status">Checking parcels & processing handover… <progress/></p>}
+      {!busy&&fetcher.data?.day&&dismiss!==fetcher.data&&<dialog open style={{position:"fixed",top:"28%",maxWidth:"80vw",zIndex:1000,border:0,borderRadius:18,boxShadow:"0 6px 70px #0004"}}><h3 style={{color:"#187446"}}>✓ Handover summary</h3><p>{fetcher.data.message}</p><button onClick={()=>close(fetcher.data)}>OK</button></dialog>}
+    </div>
     {d.sandbox&&<p className="ps-feedback ps-info">Test store · no live ACS requests</p>}
     {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
     {fetcher.data?.message&&<p className="ps-feedback ps-success" role="status">{fetcher.data.message}</p>}
@@ -148,3 +170,4 @@ function A4Print({number,date}){
     {error&&<p role="alert">{error}</p>}
   </div>;
 }
+

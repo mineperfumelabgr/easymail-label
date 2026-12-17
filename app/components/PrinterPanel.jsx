@@ -1,3 +1,4 @@
+import {sound} from "../services/station-feedback";
 import {useEffect,useState} from "react";
 import {Link} from "react-router";
 import {restoreReason,warmPrinter,printerSettings,printerInfo,connectPrinter,savePrinterSettings,printShippingPdf,supported,isAndroid} from "../services/bluetooth-printer.client";
@@ -58,7 +59,12 @@ export function PrinterPanel({settings}){
   if(!settings)return config?<div style={{textAlign:"right",padding:"6px 16px",background:"#fff",color:online?"#176040":"#845500"}}>{online?"● Printer connected":checking||busy?"Looking for VEVOR…":<><span role="status" style={{fontSize:13,marginRight:10}}>{diagnosis}</span><button type="button" disabled={busy} onClick={()=>run(false)}>Connect printer</button></>}{!online&&message&&message!=="Printer connected"&&message}</div>:null;
   return <main className="packing-station ps-standalone"><Link to="/packing">← Overview</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
-      <h2>Printer settings</h2><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
+      <h2>Printer settings</h2>
+      <label className="ps-field">Packing sounds
+        <select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);sound("done")}}>
+          <option value="on">On</option><option value="off">Off</option>
+        </select>
+      </label><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
       {!config?<p>Use Chrome on the Android packing tablet.</p>:<>
       {!online&&<p role="status">{checking?"Checking VEVOR…":diagnosis}</p>}<p>{online?"Connected":"Disconnected"} · {printerInfo().name}</p>
       <button disabled={busy} onClick={()=>run(false)}>Connect / change printer</button>
@@ -71,3 +77,4 @@ export function PrinterPanel({settings}){
       <p role="status">{message}</p></>}
     </section></main>;
 }
+

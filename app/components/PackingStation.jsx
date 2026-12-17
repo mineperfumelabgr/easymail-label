@@ -1,3 +1,6 @@
+import {sound,useWork} from "../services/station-feedback";
+import {pickupCode} from "../services/packing-metrics";
+import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
 function Finish({task}){
   const {done,set,note,samples}=task;
@@ -140,7 +143,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const codEnabled=order.country==="GR"&&(shipping.cod==="yes"||(shipping.cod==="auto"&&order.cod.enabled));
   const patchShipping=(key,value)=>setShipping(s=>({...s,[key]:value}));
   useEffect(()=>{onCodChange({orderId:order.id,enabled:codEnabled});},[order.id,codEnabled,onCodChange]);
-  const input=useRef(null), audio=useRef(null), nextAction=useRef(null);
+  const input=useRef(null), nextAction=useRef(null);
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
@@ -150,7 +153,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const stage=step==="shipping"&&!flyer?"flyer":step;
   const complete=stage==="shipping"&&!notice?.error;
   const validShipping=order.rework||order.pickup||["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
-  useEffect(()=>()=>{audio.current?.close().catch(()=>{});},[]);
+
   useEffect(()=>{
     if(!employee||warning||busy||notice?.error||skipOpen||manualOpen)return;
     const target=stage==="products"?input.current:nextAction.current;
@@ -161,25 +164,12 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       if(rect.top<Math.max(0,stickyBottom)+12||rect.bottom>window.innerHeight-110)target.scrollIntoView({block:"center",behavior:"auto"});
     }
   },[employee,warning,busy,notice?.error,skipOpen,stage,activeLine?.id,manualOpen]);
-  function tone(ok){
-    try{
-      const Audio=window.AudioContext||window.webkitAudioContext;
-      if(!Audio)return;
-      if(!audio.current)audio.current=new Audio();
-      const ctx=audio.current;
-      if(ctx.state==="suspended")ctx.resume().catch(()=>{});
-      const osc=ctx.createOscillator(),gain=ctx.createGain();
-      osc.frequency.value=ok?880:220; gain.gain.value=.08;
-      osc.connect(gain);gain.connect(ctx.destination);
-      osc.start();osc.stop(ctx.currentTime+.14);
-    }catch{/* visual feedback remains available */}
-  }
   function scan(e){
     e.preventDefault();
     if(busy||!employee||warning||notice?.error||manualOpen||!raw.trim())return;
     const r=scanGuidedProduct(lines,counts,raw);
-    if(r.error){setNotice({error:true,text:r.error});tone(false);}
-    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,text:"Correct barcode · "+activeLine.title});tone(true);}
+    if(r.error){setNotice({error:true,text:r.error});task.work.wrong();sound("wrong");}
+    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,text:"Correct barcode · "+activeLine.title});sound(allVerified(lines,r.counts,true)?"last":"item");}
     setRaw("");input.current?.focus();
   }
   function confirmManual(){
@@ -188,12 +178,27 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     if(result.error)return;
     setCounts(result.counts);setChecks(old=>[...old,{type:"manual",id:activeLine.id,reason:manualReason}]);
     setNotice({error:false,manual:true,text:"Manually verified · "+activeLine.title+" · "+manualReasons[manualReason]});
-    setManualOpen(false);setManualReason("");setRaw("");tone(true);
+    setManualOpen(false);setManualReason("");setRaw("");sound(allVerified(lines,result.counts,true)?"last":"item");
+  }
+  const [pickupStatus,report]=useState(""),[sending,sendLabel]=useState(false),[code,change]=useState("");
+  const pickupInput=useRef(null);
+  const pickup=task.station&&order.pickup;
+  useEffect(()=>{if(complete&&pickup&&!sending&&!busy)pickupInput.current?.focus()},[complete,pickup,sending,busy]);
+  async function printPickup(){
+    if(sending||busy)return;
+    sendLabel(true);report("Preparing pickup label…");
+    try{
+      await printShippingPdf(null,{...printerSettings(),compression:"raw"},report,{pickup:{...order,date:today}});
+      report("Label sent · Attach it to the bag and scan the barcode.");
+    }catch(e){report(e.message);sound("error");}finally{sendLabel(false);}
   }
   function submitPacking(){
     if(!complete||!validShipping||!employee||warning||busy)return;
+    if(pickup&&code.trim()!==pickupCode(order.id)){
+      sound("wrong");task.work.wrong();report("Wrong pickup label. Check the order and scan again.");change("");pickupInput.current?.focus();return;
+    }
     const data=new FormData();
-    for(const [key,value] of Object.entries({...shipping,intent:order.rework?"reworkPrint":"complete",reworkId:order.rework||"",orderId:order.id,employee,flyer:flyer?"yes":"no",note:acknowledgedNote||"",samples:String(confirmedSamples),wishes:wishesConfirmed?"yes":"no"}))data.set(key,value);
+    for(const [key,value] of Object.entries({...task.work.fields(),pickupBarcode:code,...shipping,intent:order.rework?"reworkPrint":"complete",reworkId:order.rework||"",orderId:order.id,employee,flyer:flyer?"yes":"no",note:acknowledgedNote||"",samples:String(confirmedSamples),wishes:wishesConfirmed?"yes":"no"}))data.set(key,value);
     data.set("checks",JSON.stringify(checks));
     fetcher.submit(data,{method:"post"});
   }
@@ -239,7 +244,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </section>}
     {stage==="flyer"&&<section ref={nextAction} tabIndex={-1} className="ps-manual-step ps-manual-active">
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>Scent the package</h3><p>Add the MINE story flyer.</p></div></div>
-      <button type="button" disabled={busy||!!warning} onClick={()=>setFlyer(true)}>Package scented &amp; flyer added</button>
+      <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>Package scented &amp; flyer added</button>
     </section>}
     {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/> All packing checks completed. {order.pickup?"Ready to prepare the bag for collection.":"Ready to close the parcel."}</p>}
     {!busy&&!order.rework&&!order.pickup&&<details className="ps-options">
@@ -254,10 +259,19 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       </div>
       <div className="ps-option-footer"><small>Overrides apply only to this order.</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:order.pickupDate||today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>Restore defaults</button></div>
     </details>}
-    {complete&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
+    {complete&&pickup&&<section className="ps-scan-card" ref={nextAction}>
+      <h3>Verify store pickup · {order.name}</h3>
+      <p role="status">{pickupStatus}</p>
+      <form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(!sending&&code.trim())submitPacking()}}>
+        <label className="ps-field">Scan the label on the bag<input ref={pickupInput} autoComplete="off" disabled={busy||sending} value={code} onChange={e=>change(e.target.value)}/></label>
+        <button disabled={busy||sending||!code.trim()}>Verify & mark ready</button>
+      </form>
+      <button className="ps-secondary" disabled={busy||sending} onClick={printPickup}>Reprint pickup label</button>
+    </section>}
+    {complete&&!pickup&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
       <button className="ps-primary" type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
         {busy?"Please wait…":order.pickup?"Ready for pickup":"Print voucher"}</button></div>}
-    <div className="ps-minor-actions"><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/> Reset scans</button><button type="button" className="ps-secondary" disabled={busy} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">Skip order <PsIcon name="skip" size={17}/></button></div>
+    <div className="ps-minor-actions" hidden={sending}><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/> Reset scans</button><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">Skip order <PsIcon name="skip" size={17}/></button></div>
     <dialog ref={skipDialog} className="ps-skip-dialog" aria-label="Skip order" onCancel={e=>{e.preventDefault();if(!busy)setSkipOpen(false);}} onClick={e=>{if(e.target===e.currentTarget&&!busy)setSkipOpen(false);}}>
       <section className="ps-skip-modal"><div className="ps-section-heading"><h3>Skip {order.name}?</h3><button type="button" className="ps-secondary ps-modal-close" aria-label="Close dialog" disabled={busy} onClick={()=>setSkipOpen(false)}>×</button></div><p>This order stays in the unfulfilled queue. {order.rework?"The existing voucher stays linked.":order.pickup?"The customer will not be notified.":"No voucher will be created."}</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">Remove the packed items from the packing area before continuing. Checks will be reset.</p>}{fetcher.data?.error&&<p role="alert" className="ps-feedback ps-error">{fetcher.data.error}</p>}<div className="ps-actions"><button type="button" className="ps-secondary" autoFocus disabled={busy} onClick={()=>setSkipOpen(false)}>Cancel</button><button type="button" disabled={busy} onClick={onSkip}>{busy?"Skipping…":"Confirm skip & continue"}</button></div></section>
     </dialog>
@@ -277,7 +291,8 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   useEffect(()=>{if(ready&&!busy&&!printing)input.current?.focus();},[ready,busy,printing]);
   function send(intent){
     if(busy)return;
-    fetcher.submit({intent:pending.rework?(intent==="label"?"reworkScan":"reworkPrint"):intent,reworkId:pending.rework||"",employee,note:task.done.note||"",samples:String(task.done.samples||0),wishes:task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
+    if(intent==="label"&&scanLabel(labels,verified,barcode).error)task.work.wrong();
+    fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan":"reworkPrint"):intent,reworkId:pending.rework||"",employee,note:task.done.note||"",samples:String(task.done.samples||0),wishes:task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
   if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>Store pickup · Review</strong></div><p>{pending.message||"Checking the Ready for pickup status."}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{result.error}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>Check pickup status</button><small>No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.</small></section>;
@@ -335,7 +350,7 @@ export default function PackingStation({standalone=false}){
   }
   function skipOrder(){
     if(!selected||busy)return;
-    fetcher.submit({intent:selected.rework?"reworkRelease":"skip",reworkId:selected.rework||"",employee:employee.id,orderId:selected.id},{method:"post"});
+    fetcher.submit({...task.work.fields(),intent:selected.rework?"reworkRelease":"skip",reworkId:selected.rework||"",employee:employee.id,orderId:selected.id},{method:"post"});
   }
   function releaseBatch(){
     if(busy||pending||!employee)return;
@@ -347,7 +362,9 @@ export default function PackingStation({standalone=false}){
   const done=finished.session===session?finished:{};
   const samples=pending?.finishSamples??giftSampleCount(lines);
   const note=String(selected?.note||"").trim();
-  const task={done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
+  const [dismissed,dismiss]=useState(null);
+  const work=useWork(session,!!fetcher.data?.completed&&dismissed!==fetcher.data,lines);
+  const task={work,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
   const [direct,enable]=useState(false);
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
@@ -362,10 +379,16 @@ export default function PackingStation({standalone=false}){
       if(!printerInfo().connected)throw new Error("Connect printer above, then reprint this label.");
       await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · ")));
       show("Label sent · Check the printed barcode");
-    })().catch(e=>show(e.message)).finally(()=>mark(false));
+    })().catch(e=>{sound("error");show(e.message)}).finally(()=>mark(false));
   },[direct,fetcher.data,session]);
   useEffect(()=>{show("");},[session]);
-  const [dismissed,dismiss]=useState(null);
+  const heard=useRef(null);
+  useEffect(()=>{
+    const r=fetcher.data;
+    if(!r||heard.current===r)return;
+    heard.current=r;
+    if(r.error)sound(/wrong shipping label|already verified/i.test(r.error)?"wrong":"error");else if(r.completed)sound("done");else if(r.verified)sound("label");
+  },[fetcher.data]);
   useEffect(()=>{
     if(!standalone)return;
     const frame=requestAnimationFrame(()=>{
@@ -438,6 +461,7 @@ export default function PackingStation({standalone=false}){
     </section>}
   </main>;
 }
+
 
 
 
