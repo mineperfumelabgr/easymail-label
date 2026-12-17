@@ -22,7 +22,7 @@ export function PrinterPanel({settings}){
       try{
         await warmPrinter();
         detail=restoreReason();
-      }catch(e){detail="VEVOR connection failed · "+(e.name||"Bluetooth error");}
+      }catch(e){detail=restoreReason()||("VEVOR · "+e.name+" · "+e.message);}
       
       finally{
         running=false;
@@ -35,7 +35,7 @@ export function PrinterPanel({settings}){
     }
     function resume(){first=true;tick();}
     tick();
-    const timer=setInterval(tick,4000);
+    const timer=setInterval(tick,10000);
     document.addEventListener("visibilitychange",resume);
     window.addEventListener("pageshow",resume);
     navigator.bluetooth.addEventListener?.("availabilitychanged",resume);
@@ -55,7 +55,7 @@ export function PrinterPanel({settings}){
     }catch(e){show(e.message);}
     finally{lock(false);status(printerInfo().connected);}
   }
-  if(!settings)return config?<div style={{textAlign:"right",padding:"6px 16px",background:"#fff",color:online?"#176040":"#845500"}}>{online?"● Printer connected":checking||busy?"Checking VEVOR…":<><span role="status" style={{fontSize:13,marginRight:10}}>{diagnosis}</span><button type="button" disabled={busy} onClick={()=>run(false)}>Connect printer</button></>}{!online&&message&&message!=="Printer connected"&&message}</div>:null;
+  if(!settings)return config?<div style={{textAlign:"right",padding:"6px 16px",background:"#fff",color:online?"#176040":"#845500"}}>{online?"● Printer connected":checking||busy?"Looking for VEVOR…":<><span role="status" style={{fontSize:13,marginRight:10}}>{diagnosis}</span><button type="button" disabled={busy} onClick={()=>run(false)}>Connect printer</button></>}{!online&&message&&message!=="Printer connected"&&message}</div>:null;
   return <main className="packing-station ps-standalone"><Link to="/packing">← Overview</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
       <h2>Printer settings</h2><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
