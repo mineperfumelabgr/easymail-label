@@ -1,3 +1,4 @@
+import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
 import {loadReworks,reworkAction} from '../services/packing-rework.server';
 import {PackingReworks} from '../components/PackingReworks';
 import {PrinterPanel} from "../components/PrinterPanel";
@@ -68,13 +69,14 @@ export async function action({request}){
   }
   const identity=await packingIdentity(request,device);
   if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
+  const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan"].includes(intent);
   const operation=["acsGenerate","acsPrintList","genikiFinalize","historyReprint"].includes(intent);
-  if(!operation&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
+  if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
   try{
     const admin=await packingAdmin(identity);
-    return reply(intent.startsWith("rework")?await reworkAction(admin,identity,form):operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
+    return reply(rework?await reworkAction(admin,identity,form):operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }
 function LoginScreen({mode,deviceName}){
@@ -109,6 +111,7 @@ function LoginScreen({mode,deviceName}){
 export default function PackingWeb(){
   const page=useLoaderData();
   const revalidator=useRevalidator();
+  const restoring=usePackingSessionRestore(page.mode,revalidator.revalidate);
   useEffect(()=>{
     const refresh=()=>{if(document.visibilityState==="visible")revalidator.revalidate();};
     const restored=event=>{if(event.persisted)refresh();};
@@ -125,6 +128,7 @@ export default function PackingWeb(){
     const timer=setInterval(()=>{if(document.visibilityState==="visible"&&revalidator.state==="idle")revalidator.revalidate();},20000);
     return ()=>clearInterval(timer);
   },[page.mode,page.view,revalidator.state,revalidator.revalidate]);
+  if(restoring)return <main className="pw-login"><div className="pw-card"><h1>Checking saved tablet access…</h1><p role="status">Restoring this tablet’s existing session before requesting a new pairing code.</p></div></main>;
   return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="rework"?<PackingReworks/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
