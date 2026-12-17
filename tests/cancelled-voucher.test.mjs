@@ -7,7 +7,7 @@ import {join} from 'node:path';
 const dir=await mkdtemp(join(tmpdir(),'cancelled-voucher-'));
 const mocks={
  'db.server':'export default new Proxy({},{get:(_,key)=>globalThis.__cancelled.db[key]});',
- 'acs-create-label.server':'export const adminGraphql=()=>{}; export const todayYMD=()=>"2026-12-09"; export const createOrReuseAcsLabel=o=>globalThis.__cancelled.issue(o);',
+ 'acs-create-label.server':'export const buildAcsTrackingPayload=()=>({});export const adminGraphql=()=>{}; export const todayYMD=()=>"2026-12-09"; export const createOrReuseAcsLabel=o=>globalThis.__cancelled.issue(o);',
  'geniki.server':'export const genikiLive={};export const genikiSandbox={};export const genikiParcelNumbers=()=>{};export const isCourierTestShop=()=>false;export const genikiJobFromLookup=()=>null;',
  'shopify-order-details.server':'export const withOrderContacts=async()=>({data:{order:globalThis.__cancelled.order}});',
 };

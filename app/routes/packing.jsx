@@ -1,3 +1,5 @@
+import {loadReworks,reworkAction} from '../services/packing-rework.server';
+import {PackingReworks} from '../components/PackingReworks';
 import {PrinterPanel} from "../components/PrinterPanel";
 import {useEffect,useState} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
@@ -23,16 +25,18 @@ export async function loader({request}){
     const admin=await packingAdmin(identity);
     const p=new URL(request.url).searchParams;
     const requested=p.get("view");
-    const view=["overview","packing","handover","history","printer"].includes(requested)?requested:"overview";
+    const view=["overview","packing","handover","history","printer","rework"].includes(requested)?requested:"overview";
     if(view==="packing"){
       const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
       return data({...page,view,mode:"active"},{headers:noStoreHeaders()});
     }
     const base={view,mode:"active",employee:identity.employee};
+    if(view==="rework")return data({...base,reworks:await loadReworks(identity.shop,identity.employee.id)},{headers:noStoreHeaders()});
     if(view==="printer")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
       const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
-      return data({...base,overview,ownCount},{headers:noStoreHeaders()});
+      const reworkCount=await db.packingRework.count({where:{shop:identity.shop,status:{in:["queued","packing","label"]},OR:[{employeeId:null},{employeeId:identity.employee.id}]}});
+      return data({...base,overview,ownCount,reworkCount},{headers:noStoreHeaders()});
     }
     if(view==="handover")return data({...base,handover:await loadHandover(admin,identity.shop,p.get("date")||packingToday())},{headers:noStoreHeaders()});
     const query=(p.get("q")||"").slice(0,100);
@@ -70,7 +74,7 @@ export async function action({request}){
   form.set("employee",identity.employee.id);
   try{
     const admin=await packingAdmin(identity);
-    return reply(operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
+    return reply(intent.startsWith("rework")?await reworkAction(admin,identity,form):operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }
 function LoginScreen({mode,deviceName}){
@@ -88,7 +92,7 @@ function LoginScreen({mode,deviceName}){
   return <main className="pw-login"><div className="pw-card">
     <div className="pw-brand"><img src="/packing-logo?v=2" width={420} height={209} alt="MINE Perfume Lab"/><span>PACKING STATION</span></div>
     {mode==="pair"?<>
-      <h1>Authorize this tablet</h1><p>Open Courier App → Dipendenti on Shopify and create a pairing code for this device.</p>
+      <h1>Authorize this tablet</h1><p>Open Courier App → Employees and tablets on Shopify and create a pairing code for this device.</p>
       <Form method="post" className="pw-pair"><input type="hidden" name="intent" value="pair"/><label>One-time pairing code<input name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={30} placeholder="XXXXX-XXXXX-XXXXX-XXXXX"/></label><button disabled={busy}>{busy?"Connecting…":"Authorize tablet"}</button></Form>
     </>:mode==="pin"?<>
       <p className="pw-device">✓ {deviceName} · Authorized</p>
@@ -116,7 +120,12 @@ export default function PackingWeb(){
     // This service worker never caches orders, credentials or customer data.
     if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
   },[]);
-  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  useEffect(()=>{
+    if(page.mode!=="active"||!["overview","rework"].includes(page.view))return;
+    const timer=setInterval(()=>{if(document.visibilityState==="visible"&&revalidator.state==="idle")revalidator.revalidate();},20000);
+    return ()=>clearInterval(timer);
+  },[page.mode,page.view,revalidator.state,revalidator.revalidate]);
+  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="rework"?<PackingReworks/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 

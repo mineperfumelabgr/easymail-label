@@ -1,5 +1,6 @@
+import '../styles/admin-tablet.css';
 import {BackToHome} from "../components/BackToHome";
-import { Outlet, useLoaderData, useRouteError } from "react-router";
+import { Link, Outlet, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
@@ -22,10 +23,11 @@ export default function App() {
         <s-link href="/app/acs-operations">ACS Operations</s-link>
         <s-link href="/app/geniki-operations">Geniki Operations</s-link>
         <s-link href="/app/vouchers">EasyMail Daily Labels</s-link>
-        <s-link href="/app/employees">Dipendenti</s-link>
+        <s-link href="/app/employees">Employees and tablets</s-link>
         <s-link href="/app/packing-history">Packing History</s-link>
         <s-link href="/app?view=tracking">Courier Tracking</s-link>
       </s-app-nav>
+      <details className="admin-tablet-nav"><summary>Courier admin navigation</summary><nav aria-label="Courier admin pages">{[['/app','Prepare orders'],['/app?view=daily','Daily labels'],['/app?view=tracking','Tracking'],['/app/employees','Employees and tablets'],['/app/acs-operations','ACS operations'],['/app/geniki-operations','Geniki operations'],['/app/packing-history','Packing history']].map(([to,label])=><Link key={to} to={to}>{label}</Link>)}</nav></details>
       <BackToHome />
       <Outlet />
     </AppProvider>

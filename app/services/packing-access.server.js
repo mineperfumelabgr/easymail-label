@@ -90,11 +90,11 @@ export async function lockPacking(request,device){
   const headers=new Headers(noStoreHeaders());headers.append("Set-Cookie",await sessionCookie.serialize("",{maxAge:0}));return headers;
 }
 export async function setEmployeePin(shop,employeeId,pin){
-  if(!validPin(pin))throw new Error("Il PIN deve contenere esattamente 4 cifre.");
+  if(!validPin(pin))throw new Error("The PIN must contain exactly 4 digits.");
   const key=pinKey(shop,pin),hash=pinHash(shop,pin);
   await db.$transaction(async tx=>{
     const changed=await tx.employee.updateMany({where:{shop,id:employeeId},data:{packingPinKey:key,packingPinHash:hash,packingEnabled:true}});
-    if(!changed.count)throw new Error("Dipendente non trovato.");
+    if(!changed.count)throw new Error("Employee not found.");
     await tx.packingDevice.updateMany({where:{shop,employeeId},data:{employeeId:null,sessionHash:null,sessionExpires:null}});
   });
 }

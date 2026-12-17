@@ -91,7 +91,7 @@ async function readyToPrint(admin,shop,pending){
 export async function packingQueue(admin,shop,employeeId){
   const employee=employeeId?await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}}):null;
   const assigned=await db.packingStationPending.findMany({where:{shop},orderBy:[{position:"asc"},{createdAt:"asc"}]});
-  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id):[]};
+  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id&&r.message!=="ADMIN_REWORK"):[]};
 }
 
 export async function packingOrderSummary(admin,id){
@@ -105,6 +105,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   const employee=await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}});
   if(!employee)throw new Error("Choose an employee.");
   const first=()=>db.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  if((await first())?.message==="ADMIN_REWORK")throw new Error("Finish or release your Rework request in the Rework tab first.");
   const audit=(pending,action,details={})=>({shop,employeeId,employeeName:employee.name,sessionId:["reprint","skip","release"].includes(action)?null:pending?.id||null,orderId:pending?.orderId||null,orderName:pending?.orderName||null,action,carrier:pending?.carrier||null,pickupDate:pending?.pickupDate||null,details});
   if(intent==="assign"){
     const ids=[...new Set(f.getAll("orderIds").map(String))];

@@ -1,3 +1,4 @@
+import {useRef,useState} from 'react';
 import {isStorePickup} from "../services/order-display";
 
 export function SelectAllOrders() {
@@ -10,22 +11,22 @@ export function SelectAllOrders() {
 }
 
 export function OrderSelection({row, view, sandbox}) {
+  const box=useRef(null);
+  const [confirm,setConfirm]=useState(false);
   const pickup = view === "orders" && isStorePickup(row);
   const disabled = (view === "orders" && (
     (!row.shippingAddress && !pickup && row.displayFulfillmentStatus !== "FULFILLED") ||
     row.packingAssignedTo || row.cancelledAt || row.displayFulfillmentStatus === "ON_HOLD"
   )) || (view === "tracking" && (row.status === "Cancelled" || (sandbox && row.carrier === "ACS")));
-  return <input type="checkbox" name="selected" value={row.id}
+  return <><input ref={box} type="checkbox" name="selected" value={row.id}
     data-fulfilled={row.displayFulfillmentStatus === "FULFILLED"}
     data-store-pickup={pickup}
     aria-label={"Select " + (row.name || row.orderName) + (pickup ? " · Store pickup (confirmation required)" : "")}
     title={pickup ? "Store pickup — select individually to confirm" : undefined}
     disabled={Boolean(disabled)}
     onChange={event => {
-      if (pickup && event.target.checked && !window.confirm(
-        (row.name || row.orderName) + " is Store pickup: the customer will collect this order in store. Select it anyway?"
-      )) event.target.checked = false;
-    }}/>
+      if(pickup&&event.target.checked){event.target.checked=false;setConfirm(true);}else setConfirm(false);
+    }}/>{confirm&&<span className="confirm-action-panel" role="group" aria-label="Confirm store pickup"><span>{row.name||row.orderName} is Store pickup. Ship by courier anyway?</span><button type="button" onClick={()=>{if(box.current&&!box.current.disabled)box.current.checked=true;setConfirm(false);}}>Confirm courier shipment</button><button type="button" onClick={()=>setConfirm(false)}>Cancel</button></span>}</>;
 }
 
 export function StorePickupNotice() {

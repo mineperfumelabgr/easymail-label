@@ -1,0 +1,11 @@
+.mobile-print-page{padding:16px;max-width:1000px;margin:auto;font:15px/1.5 system-ui,sans-serif;color:#172536}
+.mobile-print-controls{padding:16px;background:#fff;border:1px solid #cad4df;border-radius:10px;margin:12px 0}.mobile-print-controls button,.mobile-print-controls a,.mobile-print-page button,.mobile-print-page a{display:inline-block;padding:12px;margin:4px;min-height:44px;box-sizing:border-box;font:inherit;border:1px solid #aeb9c4;border-radius:8px;color:#172536;background:#f2f6fb;text-decoration:none}
+.mobile-print-controls small{display:block}.mobile-print-pages{display:grid;gap:12px}.mobile-print-sheet{background:white;max-width:100%;margin:auto;width:100%;box-shadow:0 2px 6px #0002}.mobile-print-sheet img{display:block;width:100%;height:auto}.mobile-print-controls [role=alert]{color:#a52538}
+.mobile-document-print-root{display:none}
+@media print{
+ body.mobile-document-printing>*{display:none!important}
+ body.mobile-document-printing>.mobile-active-print{display:block!important}
+ .mobile-active-print .mobile-print-sheet{break-after:page;page-break-after:always;break-inside:avoid;box-shadow:none;width:100%;margin:0}
+ .mobile-active-print .mobile-print-sheet:last-child{break-after:auto;page-break-after:auto}
+ .mobile-active-print img{display:block;width:100%;height:auto;max-height:98vh;object-fit:contain}
+}

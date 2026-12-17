@@ -1,0 +1,17 @@
+.admin-settings{box-sizing:border-box;max-width:1000px;margin:auto;padding:20px;font:15px/1.5 system-ui,sans-serif;color:#172536}
+.admin-settings section{background:white;border:1px solid #d5dde5;border-radius:12px;padding:20px;margin:16px 0}
+.admin-settings h1{font-size:25px}.admin-settings h2{font-size:19px;margin-top:0}
+.admin-settings input,.admin-settings button,.confirm-action-panel button{box-sizing:border-box;min-height:44px;font:inherit;border:1px solid #aeb9c4;border-radius:8px;padding:10px 12px;color:#172536;background:#fff}
+.admin-settings input{width:100%;min-width:0}.admin-settings button{font-weight:600;cursor:pointer;white-space:normal}
+.admin-form-row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:12px 0}.admin-form-row label{display:grid;gap:5px;flex:1;min-width:150px}
+.admin-employee,.admin-device{padding:16px 0;border-top:1px solid #d5dde5}.admin-device{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.admin-error,.admin-success,.admin-pair-code,.confirm-action-panel{display:block;border:1px solid #c6d2e0;border-radius:9px;padding:12px;background:#eef4fb;margin:8px 0;overflow-wrap:anywhere}
+.admin-error{background:#fff0f2;color:#8f2133}.admin-success{background:#ebf9ef;color:#176040}.admin-pair-code p{font-size:22px;font-weight:700;letter-spacing:1px;overflow-wrap:anywhere}
+.confirm-action-panel button{margin:6px 6px 0 0}.admin-tablet-nav{display:none}
+@media(max-width:1100px),(pointer:coarse){
+ .admin-tablet-nav{display:block;margin:10px 16px;font:15px/1.5 system-ui,sans-serif}.admin-tablet-nav summary{padding:12px;border:1px solid #bcc9d6;border-radius:8px;background:white;cursor:pointer}
+ .admin-tablet-nav nav{display:flex;flex-wrap:wrap;gap:8px;padding:12px}.admin-tablet-nav a{padding:12px;border-radius:8px;background:#eef4fb;color:#172536;text-decoration:none}
+ .courier button,.courier select,.courier input:not([type=checkbox]){min-height:44px}.courier input[type=checkbox]{width:22px;height:22px}
+ .courier .controls,.courier header,.courier .handover-actions{flex-wrap:wrap}.courier{padding:12px;max-width:100%;box-sizing:border-box}
+ .admin-settings{padding:12px}.admin-settings section{padding:14px}.admin-settings button{max-width:100%}
+}

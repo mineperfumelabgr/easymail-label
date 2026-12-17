@@ -1,3 +1,5 @@
+import {ConfirmForm} from '../components/ConfirmAction';
+import '../styles/admin-tablet.css';
 import {
   Form,
   data,
@@ -45,26 +47,26 @@ export async function action({ request }) {
   try {
     if(intent==="packingPin"){
       const pin=String(form.get("pin")||"");
-      try{await setEmployeePin(session.shop,employeeId,pin);}catch(e){if(e.code==="P2002")return {error:"PIN già utilizzato da un altro dipendente."};return {error:e.message};}
-      return {success:"PIN salvato. Il dipendente può accedere dalla postazione autorizzata.",revision:Date.now()};
+      try{await setEmployeePin(session.shop,employeeId,pin);}catch(e){if(e.code==="P2002")return {error:"This PIN is already used by another employee."};return {error:e.message};}
+      return {success:"PIN saved. The employee can sign in on an authorized station.",revision:Date.now()};
     }
     if(intent==="packingDisable"){
-      await disableEmployeePacking(session.shop,employeeId);return {success:"Accesso Packing Station disabilitato."};
+      await disableEmployeePacking(session.shop,employeeId);return {success:"Packing Station access disabled."};
     }
     if(intent==="packingPair"){
       const name=cleanName(form.get("deviceName"));
-      if(!name||name.length>100)return {error:"Inserisci un nome per il tablet (max 100 caratteri)."};
+      if(!name||name.length>100)return {error:"Enter a tablet name (up to 100 characters)."};
       const pair=await createPairing(session.shop,name);
-      return data({pairCode:pair.code,success:"Codice valido per 15 minuti e utilizzabile una sola volta."},{headers:{"Cache-Control":"no-store, private"}});
+      return data({pairCode:pair.code,success:"This code is valid for 15 minutes and can be used once."},{headers:{"Cache-Control":"no-store, private"}});
     }
     if(intent==="packingRevoke"){
-      await revokePackingDevice(session.shop,String(form.get("deviceId")||""));return {success:"Tablet scollegato."};
+      await revokePackingDevice(session.shop,String(form.get("deviceId")||""));return {success:"Tablet access revoked."};
     }
     if (intent === "add" || intent === "rename") {
       const name = cleanName(form.get("name"));
-      if (!name) return { error: "Inserisci il nome del dipendente." };
+      if (!name) return { error: "Enter the employee name." };
       if (name.length > 100) {
-        return { error: "Il nome può contenere al massimo 100 caratteri." };
+        return { error: "The name can contain up to 100 characters." };
       }
 
       if (intent === "add") {
@@ -80,7 +82,7 @@ export async function action({ request }) {
           where: { id: employeeId, shop: session.shop },
           data: { name, normalizedName: normalizeName(name) },
         });
-        if (!updated.count) return { error: "Dipendente non trovato." };
+        if (!updated.count) return { error: "Employee not found." };
       }
 
       return redirect("/app/employees");
@@ -88,186 +90,61 @@ export async function action({ request }) {
 
     if (intent === "delete") {
       const assigned=await prisma.packingStationPending.count({where:{shop:session.shop,employeeId}});
-      if(assigned)return {error:"Rilascia o completa gli ordini assegnati prima di eliminare questo dipendente."};
+      if(assigned)return {error:"Release or complete assigned orders before deleting this employee."};
       await disableEmployeePacking(session.shop,employeeId);
       const deleted = await prisma.employee.deleteMany({
         where: { id: employeeId, shop: session.shop },
       });
-      if (!deleted.count) return { error: "Dipendente non trovato." };
+      if (!deleted.count) return { error: "Employee not found." };
       return redirect("/app/employees");
     }
 
-    return { error: "Operazione non riconosciuta." };
+    return { error: "Unknown action." };
   } catch (error) {
     if (duplicateNameError(error)) {
-      return { error: "Esiste già un dipendente con questo nome." };
+      return { error: "An employee with this name already exists." };
     }
     console.error("EMPLOYEE MANAGEMENT ERROR:", error);
-    return { error: "Non è stato possibile salvare le modifiche." };
+    return { error: "Could not save your changes." };
   }
 }
 
-const inputStyle = {
-  boxSizing: "border-box",
-  width: "100%",
-  minWidth: 0,
-  minHeight: 40,
-  padding: "8px 12px",
-  border: "1px solid #8c9196",
-  borderRadius: 8,
-  font: "inherit",
-};
-
-const buttonStyle = {
-  minHeight: 40,
-  padding: "8px 14px",
-  border: "1px solid #8c9196",
-  borderRadius: 8,
-  background: "#fff",
-  color: "#202223",
-  font: "inherit",
-  fontWeight: 600,
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-};
-
-export default function EmployeesPage() {
-  const { employees,devices,packingUrl } = useLoaderData();
-  const actionData = useActionData();
-  const navigation = useNavigation();
-  const busy = navigation.state !== "idle";
-
-  return (
-    <s-page heading="Dipendenti">
-      <s-section heading="Aggiungi dipendente">
-        <s-paragraph>
-          Gestisci i nomi disponibili nel batch ACS. Il nome selezionato verrà
-          aggiunto come tag Shopify agli ordini elaborati.
-        </s-paragraph>
-        {actionData?.error ? (
-          <s-banner tone="critical">
-            <s-text>{actionData.error}</s-text>
-          </s-banner>
-        ) : null}
-        <Form
-          method="post"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(0, 1fr) auto",
-            alignItems: "end",
-            gap: 12,
-            marginTop: 16,
-          }}
-        >
-          <input type="hidden" name="intent" value="add" />
-          <label style={{ display: "grid", gap: 6, fontWeight: 600 }}>
-            Nome
-            <input
-              name="name"
-              type="text"
-              autoComplete="off"
-              maxLength={100}
-              placeholder="Es. Simone"
-              style={inputStyle}
-              required
-            />
-          </label>
-          <button type="submit" style={buttonStyle} disabled={busy}>
-            Aggiungi
-          </button>
+export default function EmployeesPage(){
+  const {employees,devices,packingUrl}=useLoaderData();
+  const result=useActionData();
+  const busy=useNavigation().state!=="idle";
+  return <main className="admin-settings">
+    <h1>Employees and tablets</h1>
+    {result?.error&&<p role="alert" className="admin-error">{result.error}</p>}
+    {result?.success&&<p role="status" className="admin-success">{result.success}</p>}
+    <section><h2>Add employee</h2><p>Manage the employees who prepare orders in admin and Packing Station. The selected employee is recorded on processed shipments.</p>
+      <Form method="post" className="admin-form-row"><input type="hidden" name="intent" value="add"/>
+        <label>Employee name<input name="name" required maxLength={100} placeholder="e.g. Simone" autoComplete="off"/></label><button disabled={busy}>Add employee</button>
+      </Form>
+    </section>
+    <section><h2>Employees ({employees.length})</h2>{!employees.length&&<p>No employees yet. Add an employee to prepare shipments.</p>}
+      {employees.map(employee=><article key={employee.id} className="admin-employee">
+        <Form method="post" className="admin-form-row"><input type="hidden" name="intent" value="rename"/><input type="hidden" name="employeeId" value={employee.id}/>
+          <label>Employee name<input name="name" required maxLength={100} defaultValue={employee.name} aria-label={'Employee name '+employee.name}/></label><button disabled={busy}>Save name</button>
         </Form>
-      </s-section>
-
-      <s-section heading={`Elenco dipendenti (${employees.length})`}>
-        {employees.length ? (
-          <div style={{ display: "grid", gap: 12 }}>
-            {employees.map((employee) => (
-              <div
-                key={employee.id}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) auto",
-                  gap: 12,
-                  alignItems: "center",
-                  paddingBottom: 12,
-                  borderBottom: "1px solid #e1e3e5",
-                }}
-              >
-                <Form
-                  method="post"
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) auto",
-                    gap: 8,
-                    alignItems: "center",
-                  }}
-                >
-                  <input type="hidden" name="intent" value="rename" />
-                  <input type="hidden" name="employeeId" value={employee.id} />
-                  <input
-                    name="name"
-                    type="text"
-                    aria-label={`Nome dipendente ${employee.name}`}
-                    autoComplete="off"
-                    maxLength={100}
-                    defaultValue={employee.name}
-                    style={inputStyle}
-                    required
-                  />
-                  <button type="submit" style={buttonStyle} disabled={busy}>
-                    Salva
-                  </button>
-                </Form>
-                <Form
-                  method="post"
-                  onSubmit={(event) => {
-                    if (!window.confirm(`Eliminare ${employee.name}?`)) {
-                      event.preventDefault();
-                    }
-                  }}
-                >
-                  <input type="hidden" name="intent" value="delete" />
-                  <input type="hidden" name="employeeId" value={employee.id} />
-                  <button type="submit" style={buttonStyle} disabled={busy}>
-                    Elimina
-                  </button>
-                </Form>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <s-paragraph>
-            Non hai ancora aggiunto dipendenti. Aggiungine almeno uno per
-            selezionare il nome nel batch.
-          </s-paragraph>
-        )}
-      </s-section>
-      <s-section heading="Packing Station · PIN dipendenti">
-        <s-paragraph>Ogni dipendente usa un PIN personale di 4 cifre. Il PIN non è visibile dopo il salvataggio; puoi sostituirlo in qualsiasi momento.</s-paragraph>
-        {actionData?.success&&<s-banner tone="success"><s-text>{actionData.success}</s-text></s-banner>}
-        <div style={{display:"grid",gap:12,marginTop:16}}>
-          {employees.map(employee=><div key={employee.id} style={{padding:14,border:"1px solid #d5dde5",borderRadius:10,display:"grid",gap:10}}>
-            <div style={{display:"flex",justifyContent:"space-between",gap:12}}><strong>{employee.name}</strong><span style={{color:employee.packingEnabled?"#17683b":"#596777",fontSize:13}}>{employee.packingEnabled?"Accesso attivo":"Accesso non attivo"}</span></div>
-            <Form method="post" style={{display:"flex",gap:8,flexWrap:"wrap"}} key={employee.id+":"+String(actionData?.revision||"")}>
-              <input type="hidden" name="intent" value="packingPin"/><input type="hidden" name="employeeId" value={employee.id}/>
-              <input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} autoComplete="new-password" placeholder="4 cifre" required aria-label={"Nuovo PIN "+employee.name} style={{...inputStyle,width:120}}/>
-              <button type="submit" disabled={busy} style={buttonStyle}>{employee.packingEnabled?"Cambia PIN":"Imposta PIN"}</button>
-            </Form>
-            {employee.packingEnabled&&<Form method="post" onSubmit={e=>{if(!window.confirm("Disabilitare l'accesso di "+employee.name+"?"))e.preventDefault();}}><input type="hidden" name="intent" value="packingDisable"/><input type="hidden" name="employeeId" value={employee.id}/><button type="submit" style={buttonStyle} disabled={busy}>Disabilita accesso</button></Form>}
-          </div>)}
-        </div>
-      </s-section>
-      <s-section heading="Tablet autorizzati">
-        <s-paragraph>Apri la Packing Station sul tablet e inserisci il codice di associazione. Una volta autorizzato, il tablet richiederà solo il PIN del dipendente.</s-paragraph>
-        <p><a href={packingUrl} target="_blank" rel="noreferrer">Apri Packing Station web ↗</a></p>
-        <Form method="post" style={{display:"flex",gap:8,alignItems:"end",flexWrap:"wrap",margin:"16px 0"}}>
-          <input type="hidden" name="intent" value="packingPair"/>
-          <label style={{display:"grid",gap:6,flex:1,minWidth:160}}>Nome dispositivo<input name="deviceName" defaultValue="Packing Station" required maxLength={100} style={inputStyle}/></label>
-          <button type="submit" style={buttonStyle} disabled={busy}>Genera codice di associazione</button>
-        </Form>
-        {actionData?.pairCode&&<div style={{background:"#eaf2ff",border:"1px solid #9dbbe1",borderRadius:10,padding:16,marginBottom:16}}><small>CODICE MONOUSO · 15 MINUTI</small><p style={{fontWeight:750,fontSize:21,letterSpacing:1,overflowWrap:"anywhere",margin:"8px 0"}}>{actionData.pairCode}</p><small>Inseriscilo soltanto sul tablet da autorizzare.</small></div>}
-        {devices.length===0?<s-paragraph>Nessun tablet autorizzato o in attesa di associazione.</s-paragraph>:devices.map(device=><div key={device.id} style={{display:"flex",gap:10,justifyContent:"space-between",alignItems:"center",padding:"12px 0",borderBottom:"1px solid #e1e3e5"}}><div><strong>{device.name}</strong><div style={{fontSize:13,color:"#596777"}}>{device.lastSeenAt?"Autorizzato":"In attesa di associazione"}{device.employeeId?" · Sessione operatore presente":""}</div></div><Form method="post" onSubmit={e=>{if(!window.confirm("Revocare questo dispositivo?"))e.preventDefault();}}><input type="hidden" name="intent" value="packingRevoke"/><input type="hidden" name="deviceId" value={device.id}/><button type="submit" disabled={busy} style={buttonStyle}>Revoca</button></Form></div>)}
-      </s-section>
-    </s-page>
-  );
+        <ConfirmForm method="post" message={'Delete '+employee.name+'? Assigned orders must be completed or released first.'} disabled={busy}>
+          <input type="hidden" name="intent" value="delete"/><input type="hidden" name="employeeId" value={employee.id}/><button disabled={busy}>Delete employee</button>
+        </ConfirmForm>
+        <p><strong>Packing Station:</strong> {employee.packingEnabled?'Access enabled':'Access disabled'}</p>
+        <Form method="post" className="admin-form-row" key={employee.id+':'+String(result?.revision||'')}>
+          <input type="hidden" name="intent" value="packingPin"/><input type="hidden" name="employeeId" value={employee.id}/>
+          <label>New PIN<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} autoComplete="new-password" placeholder="4 digits" required aria-label={'New PIN for '+employee.name}/></label><button disabled={busy}>{employee.packingEnabled?'Change PIN':'Set PIN'}</button>
+        </Form><small>Personal four-digit PIN. Saved PINs are never displayed.</small>
+        {employee.packingEnabled&&<ConfirmForm method="post" message={'Disable Packing Station access for '+employee.name+'?'} disabled={busy}><input type="hidden" name="intent" value="packingDisable"/><input type="hidden" name="employeeId" value={employee.id}/><button disabled={busy}>Disable access</button></ConfirmForm>}
+      </article>)}
+    </section>
+    <section><h2>Authorized tablets</h2><p>Open Packing Station on the tablet and enter a pairing code. Once authorized, the tablet only needs the employee PIN.</p><p><a href={packingUrl} target="_blank" rel="noreferrer">Open Packing Station</a></p>
+      <Form method="post" className="admin-form-row"><input type="hidden" name="intent" value="packingPair"/><label>Device name<input name="deviceName" defaultValue="Packing Station" required maxLength={100}/></label><button disabled={busy}>Generate pairing code</button></Form>
+      {result?.pairCode&&<div className="admin-pair-code"><small>ONE-TIME CODE · 15 MINUTES</small><p>{result.pairCode}</p><small>Enter this code only on the tablet you want to authorize.</small></div>}
+      {!devices.length&&<p>No authorized tablets or pending pairings.</p>}
+      {devices.map(device=><article key={device.id} className="admin-device"><div><strong>{device.name}</strong><p>{device.lastSeenAt?'Authorized':'Waiting for pairing'}{device.employeeId?' · Employee signed in':''}</p></div>
+        <ConfirmForm method="post" message={'Revoke access for '+device.name+'? The tablet will need a new pairing code.'} disabled={busy}><input type="hidden" name="intent" value="packingRevoke"/><input type="hidden" name="deviceId" value={device.id}/><button disabled={busy}>Revoke tablet</button></ConfirmForm>
+      </article>)}
+    </section>
+  </main>;
 }

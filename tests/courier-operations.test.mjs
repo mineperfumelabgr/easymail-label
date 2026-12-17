@@ -9,6 +9,8 @@ import {createStaticHandler,createStaticRouter,StaticRouterProvider,StaticRouter
 await mkdir('node_modules/.cache',{recursive:true});
 const dir=await mkdtemp('node_modules/.cache/operations-');
 const boundary={name:'readonly-boundaries',setup(b){
+ b.onResolve({filter:/\/PrintDocuments$/},()=>({path:'print',namespace:'print-mock'}));b.onLoad({filter:/.*/,namespace:'print-mock'},()=>({contents:'export const PrintDocuments=()=>null;'}));
+
  b.onResolve({filter:/\/(db\.server|shopify\.server|geniki\.server)(\.js)?$/},a=>({path:a.path.split('/').at(-1).replace(/\.js$/,''),namespace:'boundary'}));
  b.onLoad({filter:/.*/,namespace:'boundary'},a=>({contents:a.path==='db.server'?'export default new Proxy({},{get:(_,key)=>globalThis.__ops.db[key]});':a.path==='shopify.server'?'export const authenticate={admin:async()=>({admin:{},session:{shop:"mine.myshopify.com"}})};':'export const isCourierTestShop=shop=>shop.startsWith("dev-");export const genikiLive={authenticate:async()=>"key",closeBetween:(...args)=>globalThis.__ops.close(...args)};export const genikiSandbox=genikiLive;export const genikiParcelNumbers=()=>{throw new Error("Unexpected voucher issuance")};export const genikiJobFromLookup=()=>null;'}));
 }};

@@ -270,3 +270,29 @@ model PackingHandoverLock {
   updatedAt DateTime @updatedAt
   @@id([shop, carrier, date])
 }
+
+// Admin-authorized packing work reuses one exact voucher and never re-fulfills an order.
+model PackingRework {
+  id String @id @default(cuid())
+  shop String
+  orderId String
+  orderName String
+  openOrderId String?
+  requestToken String
+  pendingId String @unique
+  shipmentId String
+  voucher String
+  carrier String
+  items Json
+  note String
+  status String @default("queued")
+  employeeId String?
+  labels Json @default("[]")
+  verified Json @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+  @@unique([shop, openOrderId])
+  @@unique([shop, requestToken])
+  @@index([shop, status, createdAt])
+}

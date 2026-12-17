@@ -1,3 +1,4 @@
+import {ConfirmButton} from './ConfirmAction';
 import {useState} from "react";
 import {useFetcher} from "react-router";
 import {PrintDocuments} from "./PrintDocuments";
@@ -23,7 +24,7 @@ export function DailyHandover({date,carrier,sandbox,dailyTotals,pickupLists,pick
       <p>{dailyTotals?.[panel]||0} active shipments in Courier Label · all destinations</p>
       <fetcher.Form method="post" onSubmit={()=>setLastPanel(panel)}><input type="hidden" name="dailyDate" value={date}/>
       {panel==="ACS"?<>
-        <button name="intent" value="acsPickup" disabled={busy||sandbox} onClick={e=>{if(!window.confirm("Issue the ACS pickup list for "+date+"?"))e.preventDefault()}}>Generate ACS pickup list</button>
+        <ConfirmButton message={"Issue the ACS pickup list for "+date+"?"} name="intent" value="acsPickup" disabled={busy||sandbox}>Generate ACS pickup list</ConfirmButton>
         {sandbox && <p>Official pickup lists are available in the live ACS account.</p>}
       </>:<button name="intent" value="manifest" disabled={busy||!dailyTotals.Geniki}>Generate and print handover list</button>}
       </fetcher.Form>

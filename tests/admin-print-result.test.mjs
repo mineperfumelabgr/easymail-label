@@ -140,5 +140,14 @@ test('Print voucher requires existing-voucher confirmation and creates only miss
  assert.deepEqual(calls.map(c=>[c.orderId,c.operation]),[['o2','create']]);
  const selection=JSON.parse(new URL(tree[0].props.src,'https://app.test').searchParams.get('selection'));
  assert.deepEqual(selection,[{orderId:'o1',shipmentId:'saved',returnCoupon:false},{orderId:'o2',shipmentId:'new',returnCoupon:false}]);
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ try{
+  Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Android Redmi Pad SE'},configurable:true});tree=render();
+  assert.equal(tree[0].props.src,undefined,'Android must not get stuck in the native PDF preview');
+  const link=tree.find(n=>n.type==='s-button'&&n.props.href?.startsWith('app:/app/admin-voucher-print'));
+  assert.ok(link,'Android still opens the exact saved voucher selection inside the app');
+  assert.deepEqual(JSON.parse(new URL(link.props.href).searchParams.get('selection')),selection);
+ }finally{Object.defineProperty(globalThis,'navigator',descriptor);}
+
 });
 test.after(async()=>{delete globalThis.__printResult;delete globalThis.__resultUI;delete globalThis.document;await rm(dir,{recursive:true,force:true});});

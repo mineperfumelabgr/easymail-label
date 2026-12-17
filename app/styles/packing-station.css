@@ -453,3 +453,5 @@
 .packing-station .ps-order-tab.ps-store-tab{background:#fff7dd;border-color:#dfc47d;color:#74500d}
 .packing-station .ps-order-tab.ps-store-tab[aria-current=page]{background:#ffedb9;border-color:#a16a08;box-shadow:0 0 0 1px #a16a08;color:#74500d}
 @media(max-width:600px){.packing-station .ps-order-tab{font-size:12px;gap:4px;padding:8px 4px}.packing-station .po-store-pickup .po-metric{padding:8px 7px}}
+
+.ps-rework-card{border:2px solid #a68ad5!important;background:#f8f3ff!important;padding:20px;margin:18px 0}.ps-rework-badge{display:inline-block;background:#694298;color:white;border-radius:20px;padding:6px 12px;font-weight:750}.ps-rework-card input,.ps-rework-card button,.ps-rework-card select{min-height:44px}.ps-rework-card header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.ps-rework-card h2{margin:0}.ps-rework-card .ps-field{margin:12px 0}

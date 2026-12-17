@@ -1,3 +1,4 @@
+import {ConfirmForm} from '../components/ConfirmAction';
 import {Form,useActionData,useLoaderData} from "react-router";
 import {authenticate} from "../shopify.server";
 import db from "../db.server";
@@ -28,7 +29,7 @@ export default function PackingHistory(){
   return <s-page heading="Packing history">
     <main className="packing-station">
       {result?.error&&<p className="ps-feedback ps-error">{result.error}</p>}{result?.success&&<p className="ps-feedback ps-success">{result.success}</p>}
-      {locks.length>0&&<section className="ps-panel"><h2>Handover review</h2><p>Verify the existing list or closure with the carrier in Daily Labels before clearing a local lock. Clearing it does not issue, cancel or repeat a handover.</p>{locks.map(row=><Form method="post" key={row.carrier+row.date} className="ps-skip" onSubmit={e=>{if(!window.confirm("I checked the carrier result and it is safe to clear this local review."))e.preventDefault();}}><strong>{row.carrier} · {row.date} · {row.state}</strong><input type="hidden" name="intent" value="resolveHandover"/><input type="hidden" name="confirmed" value="yes"/><input type="hidden" name="carrier" value={row.carrier}/><input type="hidden" name="date" value={row.date}/><button type="submit">Clear local review after checking</button></Form>)}</section>}
+      {locks.length>0&&<section className="ps-panel"><h2>Handover review</h2><p>Verify the existing list or closure with the carrier in Daily Labels before clearing a local lock. Clearing it does not issue, cancel or repeat a handover.</p>{locks.map(row=><ConfirmForm method="post" key={row.carrier+row.date} className="ps-skip" message="I checked the carrier result and it is safe to clear this local review."><strong>{row.carrier} · {row.date} · {row.state}</strong><input type="hidden" name="intent" value="resolveHandover"/><input type="hidden" name="confirmed" value="yes"/><input type="hidden" name="carrier" value={row.carrier}/><input type="hidden" name="date" value={row.date}/><button type="submit">Clear local review after checking</button></ConfirmForm>)}</section>}
       <AuditHistory entries={history} query={query} admin/>
     </main>
   </s-page>;

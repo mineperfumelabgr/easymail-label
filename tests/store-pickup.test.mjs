@@ -12,7 +12,7 @@ await mkdir("node_modules/.cache", {recursive:true});
 const dir = await mkdtemp("node_modules/.cache/store-pickup-");
 const file = join(dir, "selection.mjs");
 await build({entryPoints:["app/components/OrderSelection.jsx"], outfile:file,
-  bundle:true, platform:"node", format:"esm", packages:"external", jsx:"automatic", logLevel:"silent"});
+  bundle:true, platform:"node", format:"esm", packages:"external", jsx:"automatic", logLevel:"silent",plugins:[{name:"pickup-hooks",setup(b){b.onResolve({filter:/^react$/},()=>({path:"react",namespace:"hooks"}));b.onLoad({filter:/.*/,namespace:"hooks"},()=>({contents:`export const useRef=initial=>{const g=globalThis.__pickupUI,i=g.index++;return g.values[i]??=( {current:initial} );};export const useState=initial=>{const g=globalThis.__pickupUI,i=g.index++;if(!(i in g.values))g.values[i]=initial;return [g.values[i],v=>g.values[i]=v];};`}));}}]});
 const {OrderSelection, SelectAllOrders, StorePickupNotice} = await import(pathToFileURL(join(process.cwd(), file)));
 test.after(() => rm(dir, {recursive:true, force:true}));
 
@@ -20,7 +20,9 @@ const pickup = {id:"gid://shopify/Order/1", name:"#PICKUP-1", displayFulfillment
   shippingAddress:null, fulfillmentOrders:{nodes:[{deliveryMethod:{methodType:"PICK_UP"}}]}};
 const shipping = {...pickup, id:"gid://shopify/Order/2", name:"#SHIP-2", shippingAddress:{countryCodeV2:"GR"},
   fulfillmentOrders:{nodes:[{deliveryMethod:{methodType:"SHIPPING"}}]}};
-const input = (row, view="orders", sandbox=false) => OrderSelection({row, view, sandbox}).props;
+test.beforeEach(()=>{globalThis.__pickupUI={values:[],index:0};});
+const renderSelection=(row,view="orders",sandbox=false)=>{globalThis.__pickupUI.index=0;return OrderSelection({row,view,sandbox});};
+const input=(row,view="orders",sandbox=false)=>renderSelection(row,view,sandbox).props.children[0].props;
 
 test("native pickup stays visible in Unfulfilled, including mixed pickup/shipping orders", () => {
   assert.equal(isStorePickup(pickup), true);
@@ -45,23 +47,19 @@ test("pickup has a visible label and a confirmation checkbox even without a ship
   assert.equal(input({...shipping, shippingAddress:null}).disabled, true);
 });
 
-test("cancelling pickup selection leaves it unchecked; accepting permits the explicit override", () => {
-  const prompts = [];
-  globalThis.window = {confirm:message => {prompts.push(message); return false;}};
-  try {
-    const box = {checked:true};
-    input(pickup).onChange({target:box});
-    assert.equal(box.checked, false);
-    assert.match(prompts[0], /#PICKUP-1.*Store pickup/);
-    window.confirm = () => true;
-    box.checked = true;
-    input(pickup).onChange({target:box});
-    assert.equal(box.checked, true);
-    window.confirm = () => {throw new Error("Deselecting must not ask for confirmation");};
-    box.checked = false;
-    input(pickup).onChange({target:box});
-    assert.equal(box.checked, false);
-  } finally {delete globalThis.window;}
+test("pickup needs a visible confirmation and never relies on blocked browser dialogs",()=>{
+ globalThis.window={confirm:()=>{throw Error('Browser dialog must not be used');}};
+ try{
+  const box={checked:true,disabled:false};
+  input(pickup).onChange({target:box});assert.equal(box.checked,false);
+  globalThis.__pickupUI.values[0].current=box;
+  let warning=renderSelection(pickup).props.children[1];
+  assert.match(warning.props.children[0].props.children.join(''),/Store pickup/);
+  warning.props.children[2].props.onClick();assert.equal(box.checked,false);
+  box.checked=true;input(pickup).onChange({target:box});assert.equal(box.checked,false);
+  warning=renderSelection(pickup).props.children[1];warning.props.children[1].props.onClick();assert.equal(box.checked,true);
+  box.checked=false;input(pickup).onChange({target:box});assert.equal(box.checked,false);
+ }finally{delete globalThis.window;}
 });
 
 test("Select all skips pickup, preserves an individually confirmed pickup and clears everything on deselect", () => {

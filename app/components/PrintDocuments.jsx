@@ -1,6 +1,13 @@
+import {MobilePrintDocuments} from './MobilePrintDocuments';
 import {useEffect,useRef,useState} from "react";
 
-export function PrintDocuments({result,onPrintEnd}){
+export function PrintDocuments(props){
+  const [mobile,setMobile]=useState(null);
+  useEffect(()=>setMobile(/Android/i.test(navigator.userAgent||'')),[]);
+  if(mobile===null)return <p role="status">Preparing document…</p>;
+  return mobile?<MobilePrintDocuments result={props.result}/>:<DesktopPrintDocuments {...props}/>;
+}
+function DesktopPrintDocuments({result,onPrintEnd}){
   const frame=useRef(null);
   const panel=useRef(null);
   const printCleanup=useRef(()=>{});
