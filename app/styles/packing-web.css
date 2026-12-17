@@ -45,3 +45,14 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
 .pw-login .pw-keypad{gap:1dvh}
 .pw-login .pw-dots{padding:1dvh 0}
 @media(max-height:600px){.pw-card:has(.pw-keypad) .pw-brand,.pw-card:has(.pw-keypad) h1+p,.pw-card:has(.pw-keypad) .pw-device{display:none}}
+
+.packing-station .ps-selection-panel .ps-list-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:4px 0;margin:4px 0}
+.packing-station .ps-list-toolbar button[aria-controls]{width:auto;min-height:42px;padding:6px 12px;font-size:15px}
+.packing-station .mine-batch{position:sticky;bottom:env(safe-area-inset-bottom,0px);z-index:6;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-top:8px;background:white;color:#172536;border:1px solid #d5deeb;border-radius:12px;box-shadow:0 -4px 16px #132a4412;font-size:15px}
+.packing-station .mine-date{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.packing-station .mine-batch button,.packing-station .mine-date input{min-height:44px;height:44px;min-width:0;width:auto;padding:0 12px;font-size:15px;box-sizing:border-box;border-radius:9px}
+.packing-station .mine-date button{background:#edf1f7;color:#273d58;border:1px solid transparent}
+.packing-station .mine-date button[aria-pressed=true]{background:#e2ebff;color:#183f91;border-color:#7596db;font-weight:700}
+.packing-station .mine-date small{margin-left:6px;font-size:13px;color:#425570}
+.packing-station .mine-batch .ps-primary{background:#2447a5;color:white;display:inline-flex;align-items:center;gap:6px}
+@media(max-width:760px){.packing-station .mine-batch .mine-date{order:-1;flex-basis:100%}.packing-station .mine-date button{padding:0 8px}}

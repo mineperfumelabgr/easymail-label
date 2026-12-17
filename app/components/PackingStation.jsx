@@ -310,6 +310,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
 export default function PackingStation({standalone=false}){
   const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending,own,assigned,employee}=useLoaderData();
   const fetcher=useFetcher();
+  const [filtersOpen,setFiltersOpen]=useState(false);
   const [chosen,setChosen]=useState([]);
   const [pickup,setPickup]=useState("today");
   const [customPickup,setCustomPickup]=useState(today);
@@ -321,7 +322,7 @@ export default function PackingStation({standalone=false}){
   const busy=fetcher.state!=="idle";
   const navigate=useNavigate();
   const href=(changes={})=>(standalone?"/packing?":"/app/packing-station?")+new URLSearchParams(Object.fromEntries(Object.entries({view:standalone?"packing":null,country,carrier,employee:standalone?null:employee?.id,after,...changes}).filter(([,v])=>v)));
-  useEffect(()=>{setOperator(employee?.id||"");setChosen([]);setReleaseOpen(false);},[employee?.id,country,carrier,after,own.length]);
+  useEffect(()=>{setOperator(employee?.id||"");setChosen([]);setFiltersOpen(false);setReleaseOpen(false);},[employee?.id,country,carrier,after,own.length]);
   function assign(){
     if(!employee||busy||!chosen.length)return;
     const data=new FormData();
@@ -408,20 +409,31 @@ export default function PackingStation({standalone=false}){
         <Link to={href({carrier:"Shipping",country:"",after:null})} aria-current={["Shipping","ACS","Geniki"].includes(carrier)?"page":undefined} className="ps-order-tab">Courier orders</Link>
         <Link to={href({carrier:"Pickup",country:"",after:null})} aria-current={carrier==="Pickup"?"page":undefined} className="ps-order-tab ps-store-tab"><PsIcon name="box" size={18}/> Store pickup</Link>
       </nav>
-      <Form method="get" className="ps-filters ps-filterbar">
+
+      {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
+      {!employee&&<p className="ps-feedback ps-info ps-inline-icon"><PsIcon name="user"/> Choose an employee above to select orders.</p>}
+      <div className="ps-list-toolbar"><label className="ps-select-all"><input type="checkbox" disabled={!employee||busy||!orders.length} checked={orders.length>0&&orders.every(o=>chosen.includes(o.id))} onChange={e=>setChosen(e.target.checked?orders.map(o=>o.id):[])}/> Select all on this page</label>
+        <button type="button" className="ps-secondary" aria-controls="order-filters" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>
+          {filtersOpen?"−":"+ "} Filters{[country,["ACS","Geniki"].includes(carrier)?carrier:""].filter(Boolean).map(v=>" · "+v)}
+        </button>
+      </div>
+      {filtersOpen&&<div id="order-filters">      <Form onSubmit={()=>setFiltersOpen(false)} key={country+":"+carrier} method="get" className="ps-filters ps-filterbar">
         {standalone&&<input type="hidden" name="view" value="packing"/>}
         {!standalone&&<input type="hidden" name="employee" value={employee?.id||""}/>}
         <label className="ps-field">Country<select name="country" defaultValue={country}><option value="">All countries</option><option value="GR">Greece</option><option value="CY">Cyprus</option><option value="BG">Bulgaria</option></select></label>
         <label className="ps-field">Courier<select name="carrier" defaultValue={carrier}><option value="">All orders</option><option value="Shipping">All couriers</option><option>ACS</option><option>Geniki</option><option value="Pickup">Store pickup</option></select></label>
         <button className="ps-secondary" disabled={busy}>Apply filters</button>
-      </Form>
-      {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{fetcher.data.error}</p>}
-      {!employee&&<p className="ps-feedback ps-info ps-inline-icon"><PsIcon name="user"/> Choose an employee above to select orders.</p>}
-      <div className="ps-list-toolbar"><label className="ps-select-all"><input type="checkbox" disabled={!employee||busy||!orders.length} checked={orders.length>0&&orders.every(o=>chosen.includes(o.id))} onChange={e=>setChosen(e.target.checked?orders.map(o=>o.id):[])}/> Select all on this page</label><strong>{chosen.length} selected</strong></div>
+      </Form></div>}
       <div className="ps-items ps-order-list">{orders.map(o=><label key={o.id} className={"ps-item ps-select-order "+(o.rework?"ps-rework-row ":"")+(o.pickup?"ps-pickup-order ":"")+(chosen.includes(o.id)?"ps-selected":"")}><input type="checkbox" disabled={!employee||busy} checked={chosen.includes(o.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}/><div className="ps-product"><strong>{o.name} {o.rework&&<ReworkBadge/>}</strong><span className="ps-customer">{o.recipient||"Recipient"}</span><div className="ps-meta"><CountryName country={o.country}/><span className={o.pickup?"ps-chip ps-pickup-chip":"ps-carrier"}>{o.pickup?"STORE PICKUP":o.carrier||"Unassigned"}</span></div>{(o.note||o.tags?.length>0)&&<div className="ps-order-flags">{o.note&&<span className="ps-note-flag"><PsIcon name="note" size={14}/> Note</span>}{o.tags?.map(t=><span className="ps-tag" key={t}>{t}</span>)}</div>}</div><OrderThumbnails preview={o.preview}/><div className="ps-order-right"><PaymentChip cod={o.cod.enabled} financialStatus={o.financialStatus}/>{chosen.includes(o.id)&&<small>Selected</small>}</div></label>)}</div>
       {!orders.length&&<p>{carrier==="Pickup"&&!next?"No unassigned store pickup orders to prepare.":"No unassigned orders on this page."}</p>}
       {next&&<Link to={href({after:next})}>Next page →</Link>}
-      <div className="ps-actionbar ps-selection-actions ps-batch-actions"><div className="ps-action-copy"><strong>{chosen.length} {chosen.length===1?"order":"orders"} selected</strong><small>{employee?"Assign to "+employee.name:"Choose a packing operator"}</small></div>{!onlyStorePickup&&<div className="ps-batch-date"><small>Courier pickup date · selected shipments</small><div className="ps-batch-choices">{[["today","Today"],["tomorrow","Tomorrow"],["custom","Custom"]].map(([value,label])=><button type="button" className="ps-secondary" key={value} aria-pressed={pickup===value} disabled={busy} onClick={()=>setPickup(value)}>{label}</button>)}</div>{pickup==="custom"&&<input aria-label="Custom pickup date" type="date" min={today} value={customPickup} onChange={e=>setCustomPickup(e.target.value)}/>}<strong>{batchDate}</strong></div>}<button className="ps-primary" type="button" disabled={busy||!employee||!chosen.length||(!onlyStorePickup&&(!batchDate||batchDate<today))} onClick={assign}>{busy?"Assigning…":"Start packing"} <PsIcon name="arrow"/></button></div>
+      {chosen.length>0&&<div className="mine-batch">
+        <strong aria-live="polite">{chosen.length} selected</strong>
+        {!onlyStorePickup&&<div className="mine-date" role="group" aria-label="Courier pickup date">
+          {[["today","Today"],["tomorrow","Tomorrow"],["custom","Custom"]].map(([value,label])=><button type="button" key={value} aria-pressed={pickup===value} disabled={busy} onClick={()=>setPickup(value)}>{label}</button>)}
+          {pickup==="custom"?<input aria-label="Custom pickup date" type="date" min={today} value={customPickup} onChange={e=>setCustomPickup(e.target.value)}/>:<small>{batchDate}</small>}
+        </div>}
+        <button className="ps-primary" type="button" disabled={busy||!employee||!chosen.length||(!onlyStorePickup&&(!batchDate||batchDate<today))} onClick={assign}>{busy?"Assigning…":"Start packing"} <PsIcon name="arrow"/></button></div>}
       {!standalone&&assigned.length>0&&<details className="ps-options"><summary><strong>Assigned orders · {assigned.length}</strong><span className="ps-option-edit">View</span></summary><div className="ps-items">{assigned.map(o=><div className="ps-item" key={o.orderId}><div className="ps-product"><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>Assigned to {employees.find(e=>e.id===o.employeeId)?.name||"Employee"}</span></div><small>{o.state}</small></div>)}</div></details>}
     </section>}
   </main>;
