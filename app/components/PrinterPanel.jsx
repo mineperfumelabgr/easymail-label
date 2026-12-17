@@ -56,7 +56,7 @@ export function PrinterPanel({settings}){
     finally{lock(false);status(printerInfo().connected);}
   }
   if(!settings)return config?<div style={{textAlign:"right",padding:"6px 16px",background:"#fff",color:online?"#176040":"#845500"}}>{online?"● Printer connected":checking||busy?"Looking for VEVOR…":<><span role="status" style={{fontSize:13,marginRight:10}}>{diagnosis}</span><button type="button" disabled={busy} onClick={()=>run(false)}>Connect printer</button></>}{!online&&message&&message!=="Printer connected"&&message}</div>:null;
-  return <main className="packing-station ps-standalone"><Link to="/packing">← Overview</Link><BrotherCheck/>
+  return <main className="packing-station ps-standalone"><Link to="/packing">← Overview</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
       <h2>Printer settings</h2><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
       {!config?<p>Use Chrome on the Android packing tablet.</p>:<>
@@ -70,54 +70,4 @@ export function PrinterPanel({settings}){
       <button disabled={busy} onClick={()=>run(true)}>Print test label</button>
       <p role="status">{message}</p></>}
     </section></main>;
-}
-
-function brotherQuery(){
-  // IPP 1.1 Get-Printer-Attributes, request ID 1.
-  const bytes=[1,1,0,11,0,0,0,1,1];
-  function field(s){bytes.push(0,s.length,...new TextEncoder().encode(s));}
-  function attr(tag,name,value){bytes.push(tag);field(name);field(value);}
-  attr(71,"attributes-charset","utf-8");
-  attr(72,"attributes-natural-language","en");
-  attr(69,"printer-uri","ipp://192.168.2.9/ipp/print");
-  attr(68,"requested-attributes","printer-make-and-model");
-  attr(68,"","document-format-supported");
-  return new Uint8Array([...bytes,3]);
-}
-
-function brotherResult(data){
-  const v=new DataView(data);
-  if(data.byteLength<9||v.getUint32(4)!==1) return "Invalid IPP response";
-  if(v.getUint16(2)>255) return "IPP error "+v.getUint16(2).toString(16);
-  const text=new TextDecoder().decode(data);
-  if(!/Brother HL-L2400DW/i.test(text))return "IPP replied · printer model unconfirmed";
-  return "Brother IPP connected · "+(text.includes("image/pwg-raster")?"PWG Raster supported":"check formats");
-}
-
-function BrotherCheck(){
-  const [status,setStatus]=useState("");
-  const [running,setRunning]=useState(false);
-  async function check(){
-    setRunning(true);
-    setStatus("Checking Brother…");
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),30000);
-    try{
-      const response=await fetch("http://192.168.2.9:631/ipp/print",{
-        method:"POST",headers:{"Content-Type":"application/ipp"},body:brotherQuery(),
-        credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:controller.signal
-      });
-      setStatus(response.ok?brotherResult(await response.arrayBuffer()):"HTTP "+response.status);
-    }catch(error){
-      let permission="unknown";
-      try{permission=(await navigator.permissions.query({name:"local-network-access"})).state;}catch{/* Older Chrome */}
-      setStatus((controller.signal.aborted?"Timeout":error.message)+" · Local network: "+permission);
-    }finally{clearTimeout(timer);setRunning(false);}
-  }
-  return <section className="ps-panel" style={{padding:20,maxWidth:640,margin:"16px auto"}}>
-    <h2>Brother A4 · Wi-Fi</h2>
-    <p>192.168.2.9 · Connection test only. No paper used.</p>
-    <button type="button" disabled={running} onClick={check}>Test Brother A4</button>
-    <p role="status">{status}</p>
-  </section>;
 }

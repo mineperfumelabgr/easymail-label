@@ -86,7 +86,7 @@ function Handover({handover}){
         <h3>ACS pickup lists</h3>
         {lists.map(l=><div key={l.pickupListNo} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"10px 0",borderTop:"1px solid #dfe5ec"}}>
           <span><strong>#{l.pickupListNo}</strong>{l.listVouchersCount!=null?" · "+l.listVouchersCount+" vouchers":""}</span>
-          <a target="_blank" rel="noopener" style={{background:"#172536",color:"white",borderRadius:8,padding:"12px 16px",fontWeight:650,textDecoration:"none"}} aria-label={"Print A4 ACS "+l.pickupListNo} href={"/packing-acs-list?"+new URLSearchParams({number:l.pickupListNo,date:d.date})}>Print A4</a>
+          <A4Print number={l.pickupListNo} date={d.date}/>
         </div>)}
       </section>}
       <button type="button" disabled={busy||!!blocked||!card.orders||(name==="ACS"&&d.sandbox)||(name==="Geniki"&&!!card.record&&!card.newAfterClose)} onClick={()=>setConfirm(name)}>{name==="ACS"?(lists.length?"Generate additional ACS list":"Generate ACS list"):(card.record?(card.newAfterClose?"Finalize newer Geniki vouchers":"Already finalized"):"Finalize Geniki handover")}</button>
@@ -127,3 +127,24 @@ export default function PackingOperations(){
 }
 
 
+
+function A4Print({number,date}){
+  const href="/packing-acs-list?"+new URLSearchParams({number,date});
+  const [android,setAndroid]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  useEffect(()=>setAndroid(/Android/i.test(navigator.userAgent)),[]);
+  function send(){
+    if(busy)return;
+    const key=Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,"0")).join("");
+    setBusy(true);setError("");
+    fetch(href,{method:"POST",headers:{"X-Mine-A4":"prepare","Content-Type":"text/plain"},body:key,keepalive:true})
+      .then(r=>{if(r.status!==204)throw Error()})
+      .catch(()=>setError("Transfer failed. Check Brother before retrying."))
+      .finally(()=>setTimeout(()=>setBusy(false),4000));
+    window.location.href="intent://print?key="+key+"#Intent;scheme=minebrother;package=gr.mineperfumelab.brother;S.browser_fallback_url="+encodeURIComponent(new URL(href,location.origin).href)+";end";
+  }
+  return <div style={{textAlign:"right"}}>
+    {android&&<button type="button" disabled={busy} onClick={send} style={{background:"#172536",color:"white",borderRadius:8,padding:"12px 16px",fontWeight:650}}>{busy?"Sending…":"Print A4"}</button>}
+    <a target="_blank" rel="noopener" style={{marginLeft:14}} aria-label={"ACS PDF "+number} href={href}>{android?"PDF":"Print A4"}</a>
+    {error&&<p role="alert">{error}</p>}
+  </div>;
+}
