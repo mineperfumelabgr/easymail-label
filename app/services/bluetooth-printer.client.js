@@ -24,8 +24,16 @@ export function printerInfo(){const known=localRead(STORE);return {name:selected
 export async function restorePrinter(){
   if(!supported()||selected||typeof navigator.bluetooth.getDevices!=="function")return printerInfo();
   const known=localRead(STORE);
-  if(!known?.id)return printerInfo();
-  try{const devices=await navigator.bluetooth.getDevices();selected=devices.find(d=>d.id===known.id&&/^Y468BT/i.test(d.name||""))||null;}catch{/* chooser is available on tap */}
+  try{
+    const devices=(await navigator.bluetooth.getDevices()).filter(d=>/^Y468BT/i.test(d.name||""));
+    if(!selected){
+      selected=devices.find(d=>d.id===known?.id)||null;
+      if(!selected&&known?.name){
+        const matches=devices.filter(d=>d.name===known.name);
+        if(matches.length===1)selected=matches[0];
+      }
+    }
+  }catch{/* chooser is available on tap */}
   return printerInfo();
 }
 export async function connectPrinter({choose=false,path=printerSettings().path}={}){

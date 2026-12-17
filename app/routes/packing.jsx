@@ -1,6 +1,7 @@
 import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
 import {reworkAction} from '../services/packing-rework.server';
 import {packingOrder,packingLines} from "../services/packing-station.server";
+import {warmPrinter,isAndroid,supported} from "../services/bluetooth-printer.client";
 import {PrinterPanel} from "../components/PrinterPanel";
 import {useEffect,useState} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
@@ -115,6 +116,9 @@ function LoginScreen({mode,deviceName}){
 }
 export default function PackingWeb(){
   const page=useLoaderData();
+  useEffect(()=>{
+    if(page.mode==="pin"&&isAndroid()&&supported())warmPrinter().catch(()=>{});
+  },[page.mode]);
   const revalidator=useRevalidator();
   const restoring=usePackingSessionRestore(page.mode,revalidator.revalidate);
   useEffect(()=>{
