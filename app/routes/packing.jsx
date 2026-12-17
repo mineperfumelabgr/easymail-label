@@ -1,3 +1,9 @@
+import {useTranslation} from "../components/Language";
+import StationAdmin from "../components/StationAdmin";
+import {isManager,staffAction} from "../services/station-admin.server";
+import {performanceData} from "../services/performance.server";
+import {LanguageProvider,LanguagePicker} from "../components/Language";
+import "../styles/station-language.css";
 import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
 import {reworkAction} from '../services/packing-rework.server';
 import {packingOrder,packingLines} from "../services/packing-station.server";
@@ -33,12 +39,19 @@ export async function loader({request}){
       return data({items:(items||[]).map(({title,variantTitle,quantity,image})=>({title,variantTitle,quantity,image}))},{headers:noStoreHeaders()});
     }catch{return data({error:"Could not load products. Close and reopen to retry."},{headers:noStoreHeaders()});}}
     const requested=p.get("view");
+    const manager=isManager(identity);
+    if(requested==="performance"||requested==="staff"){
+      if(!manager)return redirect("/packing",{headers:noStoreHeaders()});
+      const extra=requested==="performance"?await performanceData(request,identity):
+        {staff:await db.employee.findMany({where:{shop:identity.shop},select:{id:true,name:true,packingEnabled:true},orderBy:{name:"asc"}})};
+      return data({...extra,mode:"active",view:requested,employee:identity.employee,manager},{headers:noStoreHeaders()});
+    }
     const view=["overview","packing","handover","history","printer","rework"].includes(requested)?requested:"overview";
     if(view==="packing"){
       const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
-      return data({...page,view,mode:"active"},{headers:noStoreHeaders()});
+      return data({...page,manager,view,mode:"active"},{headers:noStoreHeaders()});
     }
-    const base={view,mode:"active",employee:identity.employee};
+    const base={view,manager,mode:"active",employee:identity.employee};
     if(view==="rework")return redirect("/packing?view=packing");
     if(view==="printer")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
@@ -75,6 +88,11 @@ export async function action({request}){
   }
   const identity=await packingIdentity(request,device);
   if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
+  if(["staffAdd","staffPin","staffDisable"].includes(intent)){
+    if(!isManager(identity))return reply({error:"Access denied."},403);
+    const result=await staffAction(identity,form);
+    return reply({...result,revision:Date.now()},result.error?400:200);
+  }
   const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan"].includes(intent);
   const operation=["closeDay","acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
   if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
@@ -86,6 +104,7 @@ export async function action({request}){
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }
 function LoginScreen({mode,deviceName}){
+  const tr=useTranslation();
   const actionData=useActionData();
   const navigation=useNavigation();
   const submit=useSubmit();
@@ -98,23 +117,27 @@ function LoginScreen({mode,deviceName}){
     if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
   }
   return <main className="pw-login"><div className="pw-card">
-    <div className="pw-brand"><img src="/packing-logo?v=2" width={420} height={209} alt="MINE Perfume Lab"/><span>PACKING STATION</span></div>
+    <LanguagePicker/><div className="pw-brand"><img src="/packing-logo?v=2" width={420} height={209} alt="MINE Perfume Lab"/><span>{tr("PACKING STATION")}</span></div>
     {mode==="pair"?<>
-      <h1>Authorize this tablet</h1><p>Open Courier App → Employees and tablets on Shopify and create a pairing code for this device.</p>
-      <Form method="post" className="pw-pair"><input type="hidden" name="intent" value="pair"/><label>One-time pairing code<input name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={30} placeholder="XXXXX-XXXXX-XXXXX-XXXXX"/></label><button disabled={busy}>{busy?"Connecting…":"Authorize tablet"}</button></Form>
+      <h1>{tr("Authorize this tablet")}</h1><p>{tr("Open Courier App → Employees and tablets on Shopify and create a pairing code for this device.")}</p>
+      <Form method="post" className="pw-pair"><input type="hidden" name="intent" value="pair"/><label>{tr("One-time pairing code")}<input name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={30} placeholder="XXXXX-XXXXX-XXXXX-XXXXX"/></label><button disabled={busy}>{busy?tr("Connecting…"):tr("Authorize tablet")}</button></Form>
     </>:mode==="pin"?<>
-      <p className="pw-device">✓ {deviceName} · Authorized</p>
-      <h1>Enter your PIN</h1><p>Use your personal four-digit PIN.</p>
-      <div className="pw-dots" aria-label={pin.length+" of 4 digits entered"}>{Array.from({length:4},(_,i)=><span key={i} className={i<pin.length?"filled":""}/>)}</div>
-      <div className="pw-keypad">{["1","2","3","4","5","6","7","8","9","clear","0","delete"].map(k=><button type="button" key={k} className={k.length>1?"pw-key-secondary":""} disabled={busy} aria-label={k==="delete"?"Delete last digit":k==="clear"?"Clear PIN":k} onClick={()=>k==="delete"?setPin(p=>p.slice(0,-1)):k==="clear"?setPin(""):digit(k)}>{k==="delete"?"⌫":k==="clear"?"Clear":k}</button>)}</div>
-      <p role="status">{busy?"Signing in…":"Sign in to your packing queue."}</p>
+      <p className="pw-device">✓ {deviceName}{tr(" · Authorized")}</p>
+      <h1>{tr("Enter your PIN")}</h1><p>{tr("Use your personal four-digit PIN.")}</p>
+      <div className="pw-dots" aria-label={pin.length+tr(" of 4 digits entered")}>{Array.from({length:4},(_,i)=><span key={i} className={i<pin.length?"filled":""}/>)}</div>
+      <div className="pw-keypad">{["1","2","3","4","5","6","7","8","9","clear","0","delete"].map(k=><button type="button" key={k} className={k.length>1?"pw-key-secondary":""} disabled={busy} aria-label={k==="delete"?tr("Delete last digit"):k==="clear"?tr("Clear PIN"):k} onClick={()=>k==="delete"?setPin(p=>p.slice(0,-1)):k==="clear"?setPin(""):digit(k)}>{k==="delete"?"⌫":k==="clear"?tr("Clear"):k}</button>)}</div>
+      <p role="status">{busy?tr("Signing in…"):tr("Sign in to your packing queue.")}</p>
     </>:<>
-      <h1>Connection unavailable</h1><p>Ask your administrator to open the Courier App in Shopify, then try again.</p><a className="pw-retry" href="/packing">Try again</a><Form method="post"><input type="hidden" name="intent" value="lock"/><button type="submit">Lock station</button></Form>
+      <h1>{tr("Connection unavailable")}</h1><p>{tr("Ask your administrator to open the Courier App in Shopify, then try again.")}</p><a className="pw-retry" href="/packing">{tr("Try again")}</a><Form method="post"><input type="hidden" name="intent" value="lock"/><button type="submit">{tr("Lock station")}</button></Form>
     </>}
-    {actionData?.error&&<p role="alert" className="pw-error">{actionData.error}</p>}
+    {actionData?.error&&<p role="alert" className="pw-error">{tr(actionData.error)}</p>}
   </div></main>;
 }
 export default function PackingWeb(){
+  return <LanguageProvider><StationPage/></LanguageProvider>;
+}
+function StationPage(){
+  const tr=useTranslation();
   const page=useLoaderData();
   useEffect(()=>{
     if(page.mode==="pin"&&isAndroid()&&supported())warmPrinter().catch(()=>{});
@@ -137,8 +160,8 @@ export default function PackingWeb(){
     const timer=setInterval(()=>{if(document.visibilityState==="visible"&&revalidator.state==="idle")revalidator.revalidate();},20000);
     return ()=>clearInterval(timer);
   },[page.mode,page.view,revalidator.state,revalidator.revalidate]);
-  if(restoring)return <main className="pw-login"><div className="pw-card"><h1>Checking saved tablet access…</h1><p role="status">Restoring this tablet’s existing session before requesting a new pairing code.</p></div></main>;
-  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
+  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 

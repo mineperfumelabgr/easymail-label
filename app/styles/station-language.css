@@ -1,0 +1,16 @@
+.stationLocale{display:contents}
+.stationLanguages{display:flex;justify-content:center;gap:4px;padding:3px;background:#edf2f8;border-radius:12px;width:max-content;margin:0 auto 8px}
+.stationLocale .stationLanguages button{background:transparent;color:#253951;min-height:34px;width:auto;padding:6px 14px;font:600 14px/1.2 system-ui;border:none;border-radius:9px;box-shadow:none}
+.stationLocale .stationLanguages button[aria-pressed=true]{background:#192f51;color:white}
+.stationLocale .po-nav{display:flex;flex-wrap:wrap;gap:6px}
+.stationLocale .po-nav a{flex:1 1 auto;white-space:normal;text-align:center;padding:10px 12px}
+.stationLocale[lang=el] .packing-station :is(button,.ps-chip,.ps-step,.po-metric small){white-space:normal;height:auto;line-height:1.25;overflow-wrap:anywhere;letter-spacing:normal}
+.stationLocale[lang=el] .mine-batch{flex-wrap:wrap}
+.stationLocale[lang=el] .mine-batch button{font-size:14px;padding-inline:10px}
+.staffForms details{border-top:1px solid #dce5ef;padding:14px 0}
+.staffForms summary{cursor:pointer;font-size:17px;font-weight:650;padding:8px;color:#183866}
+.staffForms form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;padding:10px}
+.staffForms label{display:grid;gap:5px;font-weight:600}
+.staffForms input,.stationLocale .ps-actions select{font:inherit;border:1px solid #b6c6d9;border-radius:10px;background:white;color:#162636;padding:10px;max-width:100%}
+.staffForms input[type=password]{width:135px}
+@media(max-height:820px){.pw-card .stationLanguages{margin-bottom:2px}.stationLocale .pw-brand img{max-height:68px;object-fit:contain}}
