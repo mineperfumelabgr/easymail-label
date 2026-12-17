@@ -116,14 +116,49 @@ export async function operationsAction(admin,identity,form){
   try{return {...await acsPdf(result.pickupListNo,date),message:"ACS pickup list "+result.pickupListNo+" issued.",warnings:result.unprintedVouchers||[]};}
   catch(e){return {error:"ACS list "+result.pickupListNo+" was issued. Reprint it from the existing lists. "+e.message};}
 }
-export async function loadHistory(shop,query=""){
+function foldName(value){
+  return String(value||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/ς/g,"σ").trim();
+}
+
+async function historyNames(shop,ids,admin){
+  const names=new Map();
+  for(let i=0;i<ids.length;i+=500){
+    const batch=ids.slice(i,i+500);
+    const rows=await db.courierShipment.findMany({
+      where:{shop,OR:[{orderId:{in:batch}},{sourceOrderId:{in:batch}}]},
+      select:{orderId:true,sourceOrderId:true,customerName:true,recipientName:true},orderBy:{createdAt:"desc"}
+    });
+    for(const row of rows){
+      const name=row.customerName?.trim()||row.recipientName?.trim();
+      if(name)for(const id of [row.orderId,row.sourceOrderId])if(id&&!names.has(id))names.set(id,name);
+    }
+  }
+  const missing=ids.filter(id=>!names.has(id)&&/^gid:\/\/shopify\/Order\/\d+$/.test(id));
+  for(let i=0;i<missing.length;i+=100){
+    try{
+      const {data}=await adminGraphql(admin,`query PackingNames($ids:[ID!]!){nodes(ids:$ids){... on Order{id customer{displayName} shippingAddress{name}}}}`,{ids:missing.slice(i,i+100)});
+      for(const o of data.nodes)if(o)names.set(o.id,o.customer?.displayName||o.shippingAddress?.name||"");
+    }catch{console.warn("Packing history name lookup unavailable");break;}
+  }
+  return names;
+}
+
+export async function loadHistory(shop,query="",admin=null){
   const q=String(query||"").trim().slice(0,100);
-  const entries=await db.packingAudit.findMany({where:{shop,createdAt:{gte:historyCutoff()},...(q?{OR:[{orderName:{contains:q,mode:"insensitive"}},{details:{path:["voucher"],string_contains:q}},{employeeName:{contains:q,mode:"insensitive"}}]}:{})},orderBy:{createdAt:"desc"},take:150});
+  const cutoff=historyCutoff();
+  const idsFor=records=>[...new Set(records.map(e=>e.orderId).filter(Boolean))];
+  const searchNames=admin&&q&&/\p{L}/u.test(q);
+  const scope=searchNames?await db.packingAudit.groupBy({by:["orderId"],where:{shop,createdAt:{gte:cutoff},orderId:{not:null}}}):[];
+  let names=await historyNames(shop,idsFor(scope),admin);
+  const words=foldName(q).split(/\s+/);
+  const matched=scope.filter(e=>words.every(w=>foldName(names.get(e.orderId)).includes(w))).map(e=>e.orderId);
+  const entries=await db.packingAudit.findMany({where:{shop,createdAt:{gte:cutoff},...(q?{OR:[{orderId:{in:matched}},{orderName:{contains:q,mode:"insensitive"}},{details:{path:["voucher"],string_contains:q}},{employeeName:{contains:q,mode:"insensitive"}}]}:{})},orderBy:{createdAt:"desc"},take:150});
   // Enrich completion with the persisted per-item exceptions and the current voucher state.
   const sessionIds=[...new Set(entries.filter(e=>e.action==="completed"&&e.sessionId).map(e=>e.sessionId))];
   const checks=await db.packingAudit.findMany({where:{shop,sessionId:{in:sessionIds},action:"product_check"},select:{sessionId:true,details:true,createdAt:true}});
   const map=new Map(checks.map(e=>[e.sessionId,e]));
-  return entries.map(e=>({...e,productCheck:e.action==="completed"?map.get(e.sessionId)||null:null}));
+  if(admin&&!searchNames)names=await historyNames(shop,idsFor(entries),admin);
+  return entries.map(e=>({...e,customerName:names.get(e.orderId)||"",productCheck:e.action==="completed"?map.get(e.sessionId)||null:null}));
 }
 async function storePickupSummary(admin,reservedIds){
   // Live Shopify state, including orders prepared outside the Packing Station and on previous days.

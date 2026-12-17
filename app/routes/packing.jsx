@@ -46,7 +46,7 @@ export async function loader({request}){
     }
     if(view==="handover")return data({...base,handover:await loadHandover(admin,identity.shop,p.get("date")||packingToday())},{headers:noStoreHeaders()});
     const query=(p.get("q")||"").slice(0,100);
-    return data({...base,history:await loadHistory(identity.shop,query),query},{headers:noStoreHeaders()});
+    return data({...base,history:await loadHistory(identity.shop,query,admin),query},{headers:noStoreHeaders()});
   }catch(e){
     console.error("PACKING WEB LOADER",e?.message||"Unknown error");
     return data({mode:"unavailable",deviceName:device.name},{headers:noStoreHeaders()});
