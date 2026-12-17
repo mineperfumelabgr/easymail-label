@@ -21,11 +21,18 @@ export function printerSettings(){
 }
 export function savePrinterSettings(v){localSave(SETTINGS,v);}
 export function printerInfo(){const known=localRead(STORE);return {name:selected?.name||known?.name||"",selected:!!selected,connected:!!selected?.gatt?.connected,path:channelPath};}
+let reason="";
+export function restoreReason(){return reason;}
 export async function restorePrinter(){
-  if(!supported()||selected||typeof navigator.bluetooth.getDevices!=="function")return printerInfo();
+  reason="";
+  if(!supported()||selected)return printerInfo();
+  if(typeof navigator.bluetooth.getDevices!=="function"){
+    reason="Browser requires manual selection (getDevices unavailable)";
+    return printerInfo();
+  }
   const known=localRead(STORE);
   try{
-    const devices=(await navigator.bluetooth.getDevices()).filter(d=>/^Y468BT/i.test(d.name||""));
+    const devices=(await navigator.bluetooth.getDevices()).filter(d=>/^Y468BT/i.test(d.name||"")||(!d.name&&d.id===known?.id));
     if(!selected){
       selected=devices.find(d=>d.id===known?.id)||null;
       if(!selected&&known?.name){
@@ -33,7 +40,8 @@ export async function restorePrinter(){
         if(matches.length===1)selected=matches[0];
       }
     }
-  }catch{/* chooser is available on tap */}
+    if(!selected)reason=!known?.name?"No printer saved on this tablet":devices.length?"Saved VEVOR not matched":"No VEVOR returned by browser";
+  }catch(e){reason="Printer access blocked · "+e.name;}
   return printerInfo();
 }
 export async function connectPrinter({choose=false,path=printerSettings().path}={}){
@@ -45,7 +53,7 @@ export async function connectPrinter({choose=false,path=printerSettings().path}=
     selected=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"Y468BT"}],optionalServices});
     channel=null;channelPath=null;
   }
-  if(!selected||!/^Y468BT/i.test(selected.name||""))throw new Error("Select the VEVOR Y468BT label printer.");
+  if(!selected||!/^Y468BT/i.test(selected.name||(selected.id===localRead(STORE)?.id?localRead(STORE)?.name:"")||""))throw new Error("Select the VEVOR Y468BT label printer.");
   if(!selected.gatt?.connected){channel=null;channelPath=null;await selected.gatt.connect();}
   if(!channel||channelPath!==path){
     channel=null;channelPath=null;
@@ -59,7 +67,7 @@ export async function connectPrinter({choose=false,path=printerSettings().path}=
       throw new Error("Cannot access "+PATHS[path].label+" channel: "+(error?.message||error)+". Tap Connect / change printer and select the Y468BT again to grant access to both services.");
     }
   }
-  localSave(STORE,{id:selected.id,name:selected.name});
+  localSave(STORE,{id:selected.id,name:selected.name||localRead(STORE)?.name});
   return printerInfo();
 }
 export function disconnectPrinter(){
