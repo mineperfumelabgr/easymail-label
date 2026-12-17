@@ -30,7 +30,18 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:pickup?(o.customer?.displayName||o.shippingAddress?.name||""):(o.shippingAddress?.name||o.customer?.displayName||""),carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
     }).filter(o=>(!country||o.country===country)&&(!carrier||(carrier==="Shipping"?!o.pickup:o.carrier===carrier)));
   const current=reservations.own[0]||null;
-  const pending=current&&current.state!=="queued"?current:null;
+  const tasks=lockedEmployeeId?await db.packingRework.findMany({where:{shop,status:{in:["queued","packing","label"]},OR:[{employeeId:null},{employeeId:lockedEmployeeId}]},orderBy:{createdAt:"asc"}}):[];
+  if(!current&&!p.get("after")&&tasks.length&&carrier!=="Pickup"){
+    const shipments=await db.courierShipment.findMany({where:{shop,id:{in:tasks.map(t=>t.shipmentId)}},select:{id:true,recipientName:true,country:true,codAmount:true}});
+    const byId=new Map(shipments.map(s=>[s.id,s]));
+    orders.unshift(...tasks.filter(t=>t.status==="queued"&&(!carrier||carrier==="Shipping"||carrier===t.carrier)&&(!country||country===byId.get(t.shipmentId)?.country)).map(t=>{
+      const s=byId.get(t.shipmentId);
+      return {id:t.orderId,rework:t.id,name:t.orderName,country:s?.country||"",recipient:s?.recipientName||"",carrier:t.carrier,note:t.note,cod:{enabled:Number(s?.codAmount)>0},preview:orderThumbnails({lineItems:{nodes:t.items.map(i=>({...i,image:{url:i.image}}))}})};
+    }));
+  }
+  const task=tasks.find(t=>t.pendingId===current?.id);
+  if(current?.message==="ADMIN_REWORK"&&!task)throw new Error("Refresh packing queue.");
+  const pending=current&&!["queued","rework"].includes(current.state)?current:null;
   const today=packingToday();
   let selected=null,lines=[],warning="";
   if(current){
@@ -39,7 +50,10 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       const summary=await packingOrderSummary(admin,current.orderId);
       if(!summary||(!selected.pickup&&!summary.shippingAddress))throw new Error("Order or shipping address no longer available.");
       Object.assign(selected,{country:selected.pickup?"GR":summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress?.name||summary.customer?.displayName||"",customerName:summary.customer?.displayName||summary.shippingAddress?.name||"",cod:selected.pickup?{enabled:false,amount:0}:orderCod(summary),financialStatus:summary.displayFinancialStatus,test:summary.test,note:summary.note||"",tags:summary.tags||[]});
-      if(!pending){
+      if(task){
+        selected.rework=task.id;selected.note=task.note||"";lines=task.items;
+        if(pending)Object.assign(pending,{rework:task.id,labels:task.labels,verified:task.verified});
+      }else if(!pending){
         const order=await packingOrder(admin,current.orderId,{allowPickup:selected.pickup});
         if(selected.pickup)readyPickupGroups(order);
         selected.note=order.note||"";selected.tags=order.tags||[];
@@ -50,11 +64,12 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       }
     }catch(e){warning=e.message;}
   }
-  if(pending?.state==="label"){
+  if(pending?.state==="label"&&!task){
     const audit=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
     if(audit?.details?.early)pending.finishSamples=audit.details.samples;
   }
   return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }
+
 
 

@@ -91,7 +91,7 @@ async function readyToPrint(admin,shop,pending){
 export async function packingQueue(admin,shop,employeeId){
   const employee=employeeId?await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}}):null;
   const assigned=await db.packingStationPending.findMany({where:{shop},orderBy:[{position:"asc"},{createdAt:"asc"}]});
-  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id&&r.message!=="ADMIN_REWORK"):[]};
+  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id):[]};
 }
 
 export async function packingOrderSummary(admin,id){
@@ -105,7 +105,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   const employee=await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}});
   if(!employee)throw new Error("Choose an employee.");
   const first=()=>db.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
-  if((await first())?.message==="ADMIN_REWORK")throw new Error("Finish or release your Rework request in the Rework tab first.");
+  if(intent!=="releaseBatch"&&(await first())?.message==="ADMIN_REWORK")throw new Error("Finish the active rework first.");
   const audit=(pending,action,details={})=>({shop,employeeId,employeeName:employee.name,sessionId:["reprint","skip","release"].includes(action)?null:pending?.id||null,orderId:pending?.orderId||null,orderName:pending?.orderName||null,action,carrier:pending?.carrier||null,pickupDate:pending?.pickupDate||null,details});
   if(intent==="assign"){
     const ids=[...new Set(f.getAll("orderIds").map(String))];
@@ -114,7 +114,14 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pickupDate=batchPickupDate(new URLSearchParams({batchPickupDate:String(f.get("batchPickupDate")||"")}),"",packingToday());
     const rules=await rulesFor(shop);
     const rows=[];
+    const requested=new Set(f.getAll("reworks"));
     for(const id of ids){
+      if(defer&&requested.has(id)){
+        const task=await db.packingRework.findFirst({where:{shop,orderId:id,status:"queued",employeeId:null}});
+        if(!task||f.get("task:"+id)!==task.id)throw new Error("Rework changed. Refresh the list.");
+        rows.push({task,orderName:task.orderName,position:rows.length});
+        continue;
+      }
       const o=await packingOrderSummary(admin,id);
       if(!o||!matchesFulfillmentScope(o,"unfulfilled"))throw new Error("An order is no longer eligible. Refresh the list.");
       const details=await packingOrder(admin,id,{allowPickup:true});
@@ -128,7 +135,13 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     try{
       await db.$transaction(async tx=>{
         if(await tx.packingStationPending.findFirst({where:{shop,employeeId}}))throw new Error("Employee already has an assigned batch.");
-        await tx.packingStationPending.createMany({data:rows});
+        const normal=rows.filter(r=>!r.task);
+        if(normal.length)await tx.packingStationPending.createMany({data:normal});
+        for(const {task,position} of rows.filter(r=>r.task)){
+          const a=await tx.packingRework.updateMany({where:{shop,id:task.id,status:"queued",employeeId:null},data:{employeeId,status:"packing"}});
+          const b=await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:"__admin_rework__",state:"rework",message:"ADMIN_REWORK"},data:{employeeId,position}});
+          if(!a.count||!b.count)throw new Error("Rework already assigned. Refresh.");
+        }
         await tx.packingAudit.create({data:audit(null,"assign",{orders:rows.map(r=>r.orderName),pickupDate})});
       },{isolationLevel:"Serializable"});
     }catch(e){if(["P2002","P2034"].includes(e.code))throw new Error("One or more orders were just assigned to another employee. Refresh and select again.");throw e;}
@@ -146,10 +159,14 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const current=await tx.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
       if(!current)return {released:true,releasedCount:0};
       if(expected&&current.id!==expected)throw new Error("Your assigned batch changed. Refresh and confirm release again.");
-      if(current.state!=="queued")throw new Error("Resolve the current shipping label before releasing the batch.");
-      const blocked=await tx.packingStationPending.count({where:{shop,employeeId,state:{not:"queued"}}});
+      if(!["queued","rework"].includes(current.state))throw new Error("Resolve the current shipping label before releasing the batch.");
+      const blocked=await tx.packingStationPending.count({where:{shop,employeeId,state:{notIn:["queued","rework"]}}});
       if(blocked)throw new Error("Resolve pending shipments before releasing orders.");
+      const tasks=await tx.packingRework.updateMany({where:{shop,employeeId,status:"packing"},data:{employeeId:null,status:"queued"}});
+      const reset=await tx.packingStationPending.updateMany({where:{shop,employeeId,state:"rework",message:"ADMIN_REWORK"},data:{employeeId:"__admin_rework__",position:0}});
+      if(tasks.count!==reset.count)throw new Error("Rework changed. Refresh.");
       const removed=await tx.packingStationPending.deleteMany({where:{shop,employeeId,state:"queued"}});
+      removed.count+=reset.count;
       await tx.packingAudit.create({data:audit(null,"release_batch",{count:removed.count})});
       return {released:true,releasedCount:removed.count};
     },{isolationLevel:"Serializable"});
@@ -165,6 +182,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     return {completed:true,orderName:pending.orderName,pickupReady:true,orderId:pending.orderId};
   }
   if(intent==="complete"){
+    if(defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
     const id=String(f.get("orderId")||"");
     const carrier=String(f.get("carrier")||"");
     const pending=await first();
@@ -208,7 +226,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     try{checks=f.has("checks")?JSON.parse(String(f.get("checks"))):f.getAll("scan").map(code=>({type:"scan",code:String(code)}));}catch{throw new Error("Invalid product checks.");}
     const checked=verifyPackingChecks(lines,checks);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
-    const early=f.get("early")==="yes";
+    const early=false;
     if(!early&&Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
     if(!early&&f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
     pending.carrier=carrier;pending.pickupDate=pickupDate;
@@ -291,5 +309,6 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   }
   throw new Error("Unknown packing action.");
 }
+
 
 

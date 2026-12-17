@@ -111,6 +111,8 @@ export async function reworkAction(admin,identity,form){
       if(!reserved.count)throw new Error('Packing reservation changed. Ask admin to review.');
     },{isolationLevel:'Serializable'});return {claimed:true};
   }
+  const first=await db.packingStationPending.findFirst({where:{shop,employeeId:employee.id},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  if(first?.id!==task.pendingId)throw new Error("Complete the first assigned order first.");
   if(task.employeeId!==employee.id)throw new Error('This packing request belongs to another operator.');
   if(intent==='reworkRelease'&&task.status==='packing'){
     await db.$transaction(async tx=>{const released=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'queued',employeeId:null}});if(!released.count)throw new Error('Packing request changed. Refresh.');await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:employee.id,message:'ADMIN_REWORK'},data:{employeeId:'__admin_rework__'}});});return {released:true};
@@ -120,7 +122,7 @@ export async function reworkAction(admin,identity,form){
     if(task.status==='packing'){
       let checks;try{checks=JSON.parse(String(form.get('checks')||'[]'));}catch{throw new Error('Invalid product checks.');}
       verifyPackingChecks(task.items,checks);
-      if(form.get('note')!==task.note||form.get('wishes')!=='yes'||Number(form.get('samples'))!==giftSampleCount(task.items))throw new Error('Confirm the packing note, samples and wishes card.');
+      if(form.get('flyer')!=='yes'||form.get('note')!==String(task.note||'').trim()||form.get('wishes')!=='yes'||Number(form.get('samples'))!==giftSampleCount(task.items))throw new Error('Confirm the packing note, samples and wishes card.');
       await db.$transaction(async tx=>{
         const changed=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'label',labels,verified:[]}});
         if(!changed.count)throw new Error('Packing request changed. Refresh.');
@@ -129,7 +131,7 @@ export async function reworkAction(admin,identity,form){
       });
     }else if(JSON.stringify(task.labels)!==JSON.stringify(labels))throw new Error('Voucher parcel numbers changed.');
     const pdf=await savedVoucherPdf(admin,shop,[{orderId:task.orderId,shipmentId:task.shipmentId}]);
-    return {pdf:pdf.toString('base64'),documentName:'Shipping label',reworkId:id};
+    return {printSession:task.pendingId,pdf:pdf.toString('base64'),documentName:'Shipping label',reworkId:id};
   }
   if(intent==='reworkScan'&&task.status==='label'){
     if(JSON.stringify(task.labels)!==JSON.stringify(labels))throw new Error('Voucher parcel numbers changed.');
@@ -141,7 +143,8 @@ export async function reworkAction(admin,identity,form){
         await tx.packingStationPending.deleteMany({where:{shop,id:task.pendingId,employeeId:employee.id}});
         await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:'completed',details:{rework:true,note:task.note,items:task.items,shipmentId:row.id,voucher:row.voucher,labels,pieces:labels.length,assignedAt:task.createdAt.toISOString()}}});
       }
-    });return {completed:scan.complete,verified:scan.verified};
+    });return {completed:scan.complete,orderId:task.orderId,orderName:task.orderName,verified:scan.verified};
   }
   throw new Error('This action is not available for the current packing step.');
 }
+

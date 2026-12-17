@@ -1,6 +1,6 @@
 import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
-import {loadReworks,reworkAction} from '../services/packing-rework.server';
-import {PackingReworks} from '../components/PackingReworks';
+import {reworkAction} from '../services/packing-rework.server';
+import {packingOrder,packingLines} from "../services/packing-station.server";
 import {PrinterPanel} from "../components/PrinterPanel";
 import {useEffect,useState} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
@@ -25,6 +25,12 @@ export async function loader({request}){
   try{
     const admin=await packingAdmin(identity);
     const p=new URL(request.url).searchParams;
+    if(p.has("queueItems")){try{
+      const row=await db.packingStationPending.findFirst({where:{shop:identity.shop,employeeId:identity.employee.id,id:String(p.get("queueItems"))}});
+      if(!row)return data({error:"Order no longer assigned."},{headers:noStoreHeaders()});
+      const items=row.message==="ADMIN_REWORK"?(await db.packingRework.findFirst({where:{shop:identity.shop,pendingId:row.id,employeeId:identity.employee.id}}))?.items:await packingLines(admin,await packingOrder(admin,row.orderId,{allowPickup:true}),{pickup:row.carrier==="Pickup"});
+      return data({items:(items||[]).map(({title,variantTitle,quantity,image})=>({title,variantTitle,quantity,image}))},{headers:noStoreHeaders()});
+    }catch{return data({error:"Could not load products. Close and reopen to retry."},{headers:noStoreHeaders()});}}
     const requested=p.get("view");
     const view=["overview","packing","handover","history","printer","rework"].includes(requested)?requested:"overview";
     if(view==="packing"){
@@ -32,12 +38,11 @@ export async function loader({request}){
       return data({...page,view,mode:"active"},{headers:noStoreHeaders()});
     }
     const base={view,mode:"active",employee:identity.employee};
-    if(view==="rework")return data({...base,reworks:await loadReworks(identity.shop,identity.employee.id)},{headers:noStoreHeaders()});
+    if(view==="rework")return redirect("/packing?view=packing");
     if(view==="printer")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
       const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
-      const reworkCount=await db.packingRework.count({where:{shop:identity.shop,status:{in:["queued","packing","label"]},OR:[{employeeId:null},{employeeId:identity.employee.id}]}});
-      return data({...base,overview,ownCount,reworkCount},{headers:noStoreHeaders()});
+      return data({...base,overview,ownCount},{headers:noStoreHeaders()});
     }
     if(view==="handover")return data({...base,handover:await loadHandover(admin,identity.shop,p.get("date")||packingToday())},{headers:noStoreHeaders()});
     const query=(p.get("q")||"").slice(0,100);
@@ -129,7 +134,8 @@ export default function PackingWeb(){
     return ()=>clearInterval(timer);
   },[page.mode,page.view,revalidator.state,revalidator.revalidate]);
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>Checking saved tablet access…</h1><p role="status">Restoring this tablet’s existing session before requesting a new pairing code.</p></div></main>;
-  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="rework"?<PackingReworks/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
+
 
 
