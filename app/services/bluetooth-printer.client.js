@@ -44,7 +44,17 @@ export async function restorePrinter(){
   }catch(e){reason="Printer access blocked · "+e.name;}
   return printerInfo();
 }
+let choosing=false, generation=0, stopWatch;
 export async function connectPrinter({choose=false,path=printerSettings().path}={}){
+  if(choose){
+    generation++;
+    stopWatch?.();
+    choosing=true;
+  }
+  try{return await openPrinter({choose,path});}
+  finally{if(choose)choosing=false;}
+}
+async function openPrinter({choose,path}){
   path=path==="fff2"?"fff2":"original";
   if(!supported())throw new Error("Bluetooth printing is unavailable in this browser.");
   if(choose&&selected?.gatt?.connected)selected.gatt.disconnect();
@@ -71,6 +81,7 @@ export async function connectPrinter({choose=false,path=printerSettings().path}=
   return printerInfo();
 }
 export function disconnectPrinter(){
+  generation++;stopWatch?.();
   if(printing)throw new Error("Wait until the current print command finishes.");
   if(selected?.gatt?.connected)selected.gatt.disconnect();
   selected=null;channel=null;channelPath=null;
@@ -172,13 +183,46 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
 
 
 
+function waitForSignal(device){
+  if(typeof device.watchAdvertisements!=="function")return Promise.resolve("Scan unavailable");
+  return new Promise(resolve=>{
+    const ctrl=new AbortController();
+    const seen=()=>finish("VEVOR detected");
+    const timer=setTimeout(()=>finish("No signal in 4s"),4000);
+    let ended=false;
+    function finish(info){
+      if(ended)return;
+      ended=true;
+      clearTimeout(timer);
+      device.removeEventListener("advertisementreceived",seen);
+      stopWatch=null;
+      ctrl.abort();
+      resolve(info);
+    }
+    stopWatch=()=>finish("Cancelled");
+    device.addEventListener("advertisementreceived",seen);
+    try{device.watchAdvertisements({signal:ctrl.signal}).catch(e=>finish("Scan: "+e.name));}
+    catch(e){finish("Scan: "+e.name);}
+  });
+}
+
 let restoring;
 export function warmPrinter(){
   if(!restoring)restoring=(async()=>{
     pdfLibrary().catch(()=>{});
-    if(printing)return;
+    if(printing||choosing)return;
+    const epoch=generation;
     const info=await restorePrinter();
-    if(info.selected&&!printing&&(!info.connected||info.path!==printerSettings().path))await connectPrinter();
+    if(epoch!==generation||!info.selected||printing||choosing)return;
+    if(info.connected&&info.path===printerSettings().path)return;
+    const device=selected;
+    const signal=info.connected?"Channel":await waitForSignal(device);
+    if(epoch!==generation||selected!==device||choosing||printing)return;
+    try{await connectPrinter();}
+    catch(e){
+      reason=signal+" · "+e.name+" · "+e.message;
+      throw e;
+    }
   })().finally(()=>{restoring=null;});
   return restoring;
 }
