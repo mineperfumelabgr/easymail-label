@@ -1,3 +1,4 @@
+import {metrics,pickupCode} from "./packing-metrics";
 import db from "../db.server";
 import {adminGraphql,parseCodAmountOverride} from "./acs-create-label.server";
 import {issue,rulesFor} from "./courier-workspace.server";
@@ -150,7 +151,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(intent==="skip"){
     const pending=await first();
     if(!pending||pending.orderId!==String(f.get("orderId"))||pending.state!=="queued")throw new Error("This order cannot be skipped now.");
-    await db.$transaction(async tx=>{const removed=await tx.packingStationPending.deleteMany({where:{id:pending.id,shop,employeeId,state:"queued"}});if(!removed.count)throw new Error("Order changed. Reload.");await tx.packingAudit.create({data:audit(pending,"skip")});});
+    await db.$transaction(async tx=>{const removed=await tx.packingStationPending.deleteMany({where:{id:pending.id,shop,employeeId,state:"queued"}});if(!removed.count)throw new Error("Order changed. Reload.");await tx.packingAudit.create({data:audit(pending,"skip",metrics(f))});});
     return {skipped:true};
   }
   if(intent==="releaseBatch"){
@@ -177,7 +178,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     await db.$transaction(async tx=>{
       const deleted=await tx.packingStationPending.deleteMany({where:{shop,id:pending.id,employeeId,carrier:PICKUP,state:{in:["issuing","review"]}}});
       if(!deleted.count)throw new Error("Pickup session changed. Refresh.");
-      await tx.packingAudit.create({data:audit(pending,"completed",{pickup:true,assignedAt:pending.createdAt.toISOString()})});
+      await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),pickup:true,assignedAt:pending.createdAt.toISOString()})});
     });
     return {completed:true,orderName:pending.orderName,pickupReady:true,orderId:pending.orderId};
   }
@@ -188,6 +189,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pending=await first();
     if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
     if(pending.carrier===PICKUP){
+      if(defer&&String(f.get("pickupBarcode")||"").trim()!==pickupCode(id))throw new Error("Scan the correct pickup label first.");
       if(carrier!==PICKUP)throw new Error("Pickup orders cannot receive a courier voucher.");
       const order=await packingOrder(admin,id,{allowPickup:true});
       const groups=readyPickupGroups(order);
@@ -299,7 +301,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const deleted=await tx.packingStationPending.deleteMany({where});
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
-        await tx.packingAudit.create({data:audit(pending,"completed",{notesConfirmed:true,wishesConfirmed:true,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
+        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),notesConfirmed:true,wishesConfirmed:true,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
       });
       return {completed:true,orderName:pending.orderName,orderId:pending.orderId};
     }
@@ -309,6 +311,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   }
   throw new Error("Unknown packing action.");
 }
+
 
 
 

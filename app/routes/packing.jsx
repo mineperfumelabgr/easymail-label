@@ -76,7 +76,7 @@ export async function action({request}){
   const identity=await packingIdentity(request,device);
   if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
   const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan"].includes(intent);
-  const operation=["acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
+  const operation=["closeDay","acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
   if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
@@ -140,6 +140,7 @@ export default function PackingWeb(){
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>Checking saved tablet access…</h1><p role="status">Restoring this tablet’s existing session before requesting a new pairing code.</p></div></main>;
   return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
+
 
 
 

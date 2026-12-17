@@ -22,7 +22,7 @@ export async function loader({request}){
 }
 
 // One-use capabilities in request bodies only. Single instance, fail closed on restart.
-const jobs=new Map();
+import {jobs} from "../services/a4-jobs.server";
 export async function action({request}){
   const headers={"Cache-Control":"no-store"};
   const reply=status=>new Response(null,{status,headers});
@@ -49,3 +49,4 @@ export async function action({request}){
   if(Date.now()>job.until)return reply(410);
   return new Response(job.bytes,{headers:{...headers,"Content-Type":"application/pdf"}});
 }
+

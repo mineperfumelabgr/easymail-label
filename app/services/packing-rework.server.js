@@ -1,3 +1,4 @@
+import {metrics} from "./packing-metrics";
 import {isPosOrder} from './order-display';
 import {randomUUID} from 'node:crypto';
 import db from '../db.server';
@@ -115,7 +116,7 @@ export async function reworkAction(admin,identity,form){
   if(first?.id!==task.pendingId)throw new Error("Complete the first assigned order first.");
   if(task.employeeId!==employee.id)throw new Error('This packing request belongs to another operator.');
   if(intent==='reworkRelease'&&task.status==='packing'){
-    await db.$transaction(async tx=>{const released=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'queued',employeeId:null}});if(!released.count)throw new Error('Packing request changed. Refresh.');await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:employee.id,message:'ADMIN_REWORK'},data:{employeeId:'__admin_rework__'}});});return {released:true};
+    await db.$transaction(async tx=>{const released=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'queued',employeeId:null}});if(!released.count)throw new Error('Packing request changed. Refresh.');await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:employee.id,message:'ADMIN_REWORK'},data:{employeeId:'__admin_rework__'}});await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,action:'skip',orderId:task.orderId,orderName:task.orderName,details:{...metrics(form),rework:true}}});});return {released:true};
   }
   const {row,labels}=await exactShipment(admin,shop,task);
   if(intent==='reworkPrint'){
@@ -141,10 +142,11 @@ export async function reworkAction(admin,identity,form){
       if(!changed.count)throw new Error('Packing request changed. Refresh.');
       if(scan.complete){
         await tx.packingStationPending.deleteMany({where:{shop,id:task.pendingId,employeeId:employee.id}});
-        await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:'completed',details:{rework:true,note:task.note,items:task.items,shipmentId:row.id,voucher:row.voucher,labels,pieces:labels.length,assignedAt:task.createdAt.toISOString()}}});
+        await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:'completed',details:{...metrics(form),rework:true,note:task.note,items:task.items,shipmentId:row.id,voucher:row.voucher,labels,pieces:labels.length,assignedAt:task.createdAt.toISOString()}}});
       }
     });return {completed:scan.complete,orderId:task.orderId,orderName:task.orderName,verified:scan.verified};
   }
   throw new Error('This action is not available for the current packing step.');
 }
+
 

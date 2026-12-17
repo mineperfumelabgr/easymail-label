@@ -1,3 +1,5 @@
+import {pickupCode} from "./packing-metrics";
+import {joinBytes} from "./thermal-label.js";
 import {PAPER,dotsFor,fitLabel,labelCommands,compressionTestCommands,COMPRESSIONS} from "./thermal-label.js";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
@@ -117,7 +119,7 @@ async function rasterCommands(pdfBase64,settings,onProgress){
     return jobs;
   }finally{await task.destroy();}
 }
-export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false}={}){
+export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null}={}){
   if(printing)throw new Error("A label is already being sent.");
   printing=true;let attempted=false,sent=0,total=0;
   const path=settings.path==="fff2"?"fff2":"original";
@@ -125,9 +127,9 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
     onProgress?.("Connecting to VEVOR…");
     // Permission/chooser is initiated before the first await in this handler.
     await connectPrinter({path});
-    onProgress?.("Preparing original courier PDF…");
+    onProgress?.(pickup?"Preparing pickup label…":"Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;
@@ -227,3 +229,29 @@ export function warmPrinter(){
   return restoring;
 }
 
+
+
+function pickupJob({name,customerName,id,date},settings){
+  const {dpi,flip}=settings,w=dotsFor(100,dpi),h=dotsFor(170,dpi);
+  const c=document.createElement("canvas");c.width=w;c.height=h;
+  const ctx=c.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,w,h);
+  ctx.fillStyle="black";ctx.textAlign="center";
+  function line(text,y,size){
+    ctx.font="bold "+Math.round(w*size)+"px Arial";
+    ctx.fillText(text,w/2,h*y,w*.88);
+  }
+  line("M I N E",.115,.11);line("P E R F U M E   L A B",.155,.034);
+  ctx.fillRect(.06*w,.2*h,.88*w,.004*h);
+  line("STORE PICKUP",.30,.105);line(name,.43,.115);
+  const customer=(customerName||"").trim(),split=customer.indexOf(" ",Math.floor(customer.length*.35));
+  if(customer.length>18&&split>0){line(customer.slice(0,split),.52,.066);line(customer.slice(split+1),.57,.066)}
+  else line(customer,.55,.073);
+  line("Prepared  ·  "+date,.655,.044);
+  const code=pickupCode(id);
+  line(code,.91,.036);
+  const bytes=labelCommands({rgba:ctx.getImageData(0,0,w,h).data,width:w,height:h,dpi,flip});
+  const module=Math.floor(.86*w/(11*(code.length+3)+2));
+  const x=Math.floor((w-module*(11*(code.length+3)+2))/2);
+  const enc=new TextEncoder();
+  return joinBytes([bytes.slice(0,-"PRINT 1,1\r\n".length),enc.encode('BARCODE '+x+','+Math.floor(h*.72)+',"128",'+Math.floor(h*.13)+',0,0,'+module+','+module+',"'+code+'"\r\nPRINT 1,1\r\n')]);
+}
