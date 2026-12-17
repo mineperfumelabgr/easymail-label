@@ -99,13 +99,13 @@ public class MainActivity extends Activity {
   }finally{c.disconnect();}
  }
  static void sample(File f)throws Exception{
-  try(PdfDocument doc=new PdfDocument();OutputStream out=new FileOutputStream(f)){
+  PdfDocument doc=new PdfDocument();try(OutputStream out=new FileOutputStream(f)){
    PdfDocument.Page p=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,1).create());
    Canvas c=p.getCanvas();Paint pen=new Paint();pen.setTextSize(22);c.drawText("MINE   /   Brother A4",45,80,pen);
    pen.setTextSize(14);c.drawText("HL-L2400DW    •    600 dpi    •    Wi-Fi test",45,110,pen);
    c.drawText("End of page    /    1 of 1",45,790,pen);pen.setStyle(Paint.Style.STROKE);c.drawRect(25,25,570,817,pen);
    doc.finishPage(p);doc.writeTo(out);
-  }
+  }finally{doc.close();}
  }
  static byte[] header(int count){
   ByteBuffer h=ByteBuffer.allocate(1796);h.put("PwgRaster".getBytes(StandardCharsets.US_ASCII));
