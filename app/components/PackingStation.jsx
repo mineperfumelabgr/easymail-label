@@ -427,12 +427,12 @@ export default function PackingStation({standalone=false}){
       <div className="ps-items ps-order-list">{orders.map(o=><label key={o.id} className={"ps-item ps-select-order "+(o.rework?"ps-rework-row ":"")+(o.pickup?"ps-pickup-order ":"")+(chosen.includes(o.id)?"ps-selected":"")}><input type="checkbox" disabled={!employee||busy} checked={chosen.includes(o.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}/><div className="ps-product"><strong>{o.name} {o.rework&&<ReworkBadge/>}</strong><span className="ps-customer">{o.recipient||"Recipient"}</span><div className="ps-meta"><CountryName country={o.country}/><span className={o.pickup?"ps-chip ps-pickup-chip":"ps-carrier"}>{o.pickup?"STORE PICKUP":o.carrier||"Unassigned"}</span></div>{(o.note||o.tags?.length>0)&&<div className="ps-order-flags">{o.note&&<span className="ps-note-flag"><PsIcon name="note" size={14}/> Note</span>}{o.tags?.map(t=><span className="ps-tag" key={t}>{t}</span>)}</div>}</div><OrderThumbnails preview={o.preview}/><div className="ps-order-right"><PaymentChip cod={o.cod.enabled} financialStatus={o.financialStatus}/>{chosen.includes(o.id)&&<small>Selected</small>}</div></label>)}</div>
       {!orders.length&&<p>{carrier==="Pickup"&&!next?"No unassigned store pickup orders to prepare.":"No unassigned orders on this page."}</p>}
       {next&&<Link to={href({after:next})}>Next page →</Link>}
-      {chosen.length>0&&<div className="mine-batch">
-        <strong aria-live="polite">{chosen.length} selected</strong>
-        {!onlyStorePickup&&<div className="mine-date" role="group" aria-label="Courier pickup date">
+      {chosen.length>0&&<div className="ps-actionbar mine-batch">
+        {!onlyStorePickup&&<div className="mine-date" role="group" aria-label="Courier pickup date"><span>Pickup</span>
           {[["today","Today"],["tomorrow","Tomorrow"],["custom","Custom"]].map(([value,label])=><button type="button" key={value} aria-pressed={pickup===value} disabled={busy} onClick={()=>setPickup(value)}>{label}</button>)}
-          {pickup==="custom"?<input aria-label="Custom pickup date" type="date" min={today} value={customPickup} onChange={e=>setCustomPickup(e.target.value)}/>:<small>{batchDate}</small>}
+          {pickup==="custom"&&<input aria-label="Custom pickup date" type="date" min={today} value={customPickup} onChange={e=>setCustomPickup(e.target.value)}/>}
         </div>}
+        <strong aria-live="polite">{chosen.length} selected</strong>
         <button className="ps-primary" type="button" disabled={busy||!employee||!chosen.length||(!onlyStorePickup&&(!batchDate||batchDate<today))} onClick={assign}>{busy?"Assigning…":"Start packing"} <PsIcon name="arrow"/></button></div>}
       {!standalone&&assigned.length>0&&<details className="ps-options"><summary><strong>Assigned orders · {assigned.length}</strong><span className="ps-option-edit">View</span></summary><div className="ps-items">{assigned.map(o=><div className="ps-item" key={o.orderId}><div className="ps-product"><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>Assigned to {employees.find(e=>e.id===o.employeeId)?.name||"Employee"}</span></div><small>{o.state}</small></div>)}</div></details>}
     </section>}
