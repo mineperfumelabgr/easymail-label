@@ -226,3 +226,28 @@ export function warmPrinter(){
   })().finally(()=>{restoring=null;});
   return restoring;
 }
+
+export async function prepareA4(base64,container){
+  const pdfjs=await pdfLibrary();
+  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const task=pdfjs.getDocument({data:bytes,cMapUrl:"/pdf-render-assets/v6.5.438/cmaps/",cMapPacked:true,standardFontDataUrl:"/pdf-render-assets/v6.5.438/standard_fonts/",wasmUrl:"/pdf-render-assets/v6.5.438/wasm/",iccUrl:"/pdf-render-assets/v6.5.438/iccs/",isEvalSupported:false,useSystemFonts:true,enableXfa:false});
+  try{
+    const doc=await task.promise;
+    if(!doc.numPages)throw new Error("Empty pickup list");
+    for(let n=1;n<=doc.numPages;n++){
+      if(!container.isConnected)return;
+      const page=await doc.getPage(n);
+      const base=page.getViewport({scale:1});
+      const viewport=page.getViewport({scale:Math.min(1654/Math.min(base.width,base.height),2339/Math.max(base.width,base.height)),rotation:(page.rotate+(base.width>base.height?90:0))%360});
+      const canvas=document.createElement("canvas");
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      await page.render({canvas,viewport,intent:"print",background:"#fff"}).promise;
+      const image=document.createElement("img");
+      image.src=canvas.toDataURL("image/png");
+      await image.decode();
+      container.appendChild(image);
+      canvas.width=canvas.height=0;
+      page.cleanup();
+    }
+  }finally{await task.destroy();}
+}
