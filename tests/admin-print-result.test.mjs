@@ -150,4 +150,46 @@ test('Print voucher requires existing-voucher confirmation and creates only miss
  }finally{Object.defineProperty(globalThis,'navigator',descriptor);}
 
 });
+async function actionHarness(call){
+ globalThis.document={body:{}};
+ const fixture={date:'2026-12-17',employees:[{id:'emp',name:'Employee'}],orders:[{id:'o1',name:'#WB-1',country:'GR',status:'FULFILLED',courier:'ACS',cod:0,token:'issue-token',fulfillments:[{id:'fulfillment',numbers:['OLD']}],shipments:[{id:'old',carrier:'ACS',voucher:'OLD',active:true,status:'Issued'}]}]};
+ const g=globalThis.__resultUI={values:[],index:0,seen:false,fixture,call};
+ const {default:mount}=await import('file://'+join(dir,'ui.mjs'));mount();
+ const render=()=>{g.index=0;return nodes(g.root.type());};
+ render();g.effect();await new Promise(setImmediate);return {g,render};
+}
+const reworkData=shipmentId=>({orders:[{orderId:'o1',name:'#WB-1',shipmentId,voucher:shipmentId==='old'?'OLD':'NEW',carrier:'ACS',token:'request-token',items:[{id:'variant',title:'Perfume',variantTitle:'20 ml',quantity:1}]}]});
+test('existing voucher offers direct Reprint here or Send to Packing Station without a reprint confirmation or issuance',async()=>{
+ const calls=[];let resolvePost;
+ const {render}=await actionHarness(async(path,input)=>{calls.push({path,input});return input?new Promise(resolve=>{resolvePost=resolve;}):reworkData('old');});
+ let tree=render();const primary=()=>tree.find(n=>n.props?.slot==='primary-action');
+ assert.match(text(primary()),/Reprint here/);assert.equal(primary().props.disabled,false);
+ assert.deepEqual(JSON.parse(new URL(primary().props.href).searchParams.get('selection')),[{orderId:'o1',shipmentId:'old',returnCoupon:false}]);
+ assert.ok(!tree.some(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')));
+ await tree.find(n=>n.type==='s-button'&&text(n)==='Send to Packing Station').props.onClick();tree=render();
+ const request=tree.find(n=>n.type==='s-button'&&text(n)==='Confirm · Send to Packing Station').props.onClick();tree=render();
+ assert.equal(primary().props.disabled,true,'cannot navigate to print while the packing request is in flight');
+ assert.equal(tree.find(n=>n.props?.slot==='secondary-actions').props.disabled,true,'cannot close while sending');
+ resolvePost({ok:true,message:'Sent to Packing Station'});await request;tree=render();
+ assert.equal(calls.filter(c=>c.input).length,1);assert.equal(calls[1].path,'/api/admin-rework');assert.equal(calls[1].input.shipmentId,'old');
+ assert.ok(!calls.some(c=>c.path==='/api/admin-courier'),'sending never generates a voucher');
+ assert.ok(tree.some(n=>n.type==='s-banner'&&text(n).includes('Sent to Packing Station')));
+});
+test('new voucher must be generated before offering destinations, and both destinations use the newly returned voucher id',async()=>{
+ const calls=[];
+ const {render}=await actionHarness(async(path,input)=>{calls.push({path,input});if(path==='/api/admin-courier')return {ok:true,message:'New voucher generated',shipmentId:'new'};return input?{ok:true,message:'Sent to Packing Station'}:reworkData('new');});
+ let tree=render();tree.find(n=>n.type==='s-select'&&n.props.label==='Action').props.onChange({currentTarget:{value:'additional'}});tree=render();
+ assert.ok(!tree.some(n=>n.type==='s-button'&&text(n)==='Send to Packing Station'),'old voucher must not be sent while preparing a new one');
+ assert.ok(!tree.some(n=>n.props?.href?.startsWith('app:/app/admin-voucher-print')));
+ tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm Generate new voucher')).props.onChange({currentTarget:{checked:true}});tree=render();
+ const generate=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(generate),/Generate new voucher/);await generate.props.onClick();tree=render();
+ assert.deepEqual(calls.map(c=>c.path),['/api/admin-courier'],'generation does not open or fetch any PDF');
+ const print=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(print),/Print here/);assert.equal(JSON.parse(new URL(print.props.href).searchParams.get('selection'))[0].shipmentId,'new');
+ await tree.find(n=>n.type==='s-button'&&text(n)==='Send to Packing Station').props.onClick();tree=render();
+ assert.equal(JSON.parse(new URL(calls[1].path,'https://app.test').searchParams.get('selection'))[0].shipmentId,'new');
+ await tree.find(n=>n.type==='s-button'&&text(n)==='Confirm · Send to Packing Station').props.onClick();
+ assert.equal(calls[2].path,'/api/admin-rework');assert.equal(calls[2].input.shipmentId,'new');
+ assert.equal(calls.filter(c=>c.path==='/api/admin-courier').length,1,'no repeat issuance after sending');
+});
 test.after(async()=>{delete globalThis.__printResult;delete globalThis.__resultUI;delete globalThis.document;await rm(dir,{recursive:true,force:true});});
