@@ -71,14 +71,14 @@ export default function PackingOperations(){
   return <main className="packing-station ps-standalone po-operations">
     <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
     <OperationsNav view={page.view}/>
-    {page.view==="overview"?<section className="ps-panel po-panel po-overview"><div className="ps-section-heading"><h2>Today's overview</h2><span>{page.overview.today}</span></div><div className="po-metrics">
+    {page.view==="overview"?<section className="ps-panel po-panel po-overview"><section className="po-summary-block" aria-labelledby="today-summary"><div className="po-summary-heading"><h2 className="po-summary-title" id="today-summary">Today's overview</h2><time>{page.overview.today}</time></div><div className="po-metrics">
       <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?"Unassigned eligible orders":page.overview.waitingPickup+" store pickups included"}/>
       <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting completion review"}/>
       <Metric label="Packed today" value={page.overview.packed} description="Shipping labels verified or store pickup ready"/>
       <Metric label="Courier pickup today" value={page.overview.pickupToday.orders} description={page.overview.pickupToday.parcels+" parcels · recorded pickup dates"}/>
       <Metric label="Courier pickup tomorrow" value={page.overview.pickupTomorrow.orders} description={page.overview.pickupTomorrow.parcels+" parcels · recorded pickup dates"}/>
-    </div><section className="po-store-pickup" aria-label="Store pickup overview">
-      <h3>Store pickup</h3>
+    </div></section><section className="po-store-pickup po-summary-block" aria-label="Store pickup overview">
+      <h2 className="po-summary-title">Store pickup</h2>
       <div className="po-metrics">
         <Metric label="To prepare" value={page.overview.storePickup.waiting==null?"—":page.overview.storePickup.waiting+(page.overview.storePickup.hasMore?"+":"")} description="Unassigned"/>
         <Metric label="Assigned" value={page.overview.storePickup.assigned==null?"—":page.overview.storePickup.assigned+(page.overview.storePickup.hasMore?"+":"")} description="In packing queues"/>

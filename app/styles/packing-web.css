@@ -79,3 +79,9 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
  .packing-station .ps-selection-panel:has(.mine-batch){padding-bottom:118px}
  .packing-station .ps-selection-panel:has(.mine-date input){padding-bottom:160px}
 }
+
+.packing-station .po-overview .po-summary-block{display:grid;min-width:0;gap:8px}
+.packing-station .po-overview .po-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.packing-station .po-overview .po-summary-heading time{font-size:14px;color:#516477}
+.packing-station .po-overview h2.po-summary-title{justify-self:start;margin:0;padding:6px 13px;border-radius:8px;font-size:19px;line-height:24px;font-weight:700;letter-spacing:normal;background:#dceaff;color:#183f78}
+.packing-station .po-overview .po-store-pickup h2.po-summary-title{background:#ffeaac;color:#704908}
