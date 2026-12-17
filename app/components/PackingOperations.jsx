@@ -6,7 +6,7 @@ import {manualReasons} from "../services/packing-station";
 
 const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/Athens",dateStyle:"short",timeStyle:"short"}):"—";
 export function OperationsNav({view,activeBatch=false}){
-  const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"],["rework","Rework","↻"],["printer","Printer settings","⚙"]];
+  const sections=[["overview","Overview","▦"],["packing","Packing Station","▣"],["handover","Daily Handover","⇥"],["history","History","↺"],["printer","Printer settings","⚙"]];
   return <nav className="po-nav" aria-label="Warehouse navigation">{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(activeBatch&&key!==view&&!window.confirm("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated."))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
 }
 function Metric({label,value,description}){
@@ -63,7 +63,7 @@ export default function PackingOperations(){
   const page=useLoaderData(),fetcher=useFetcher();
   return <main className="packing-station ps-standalone po-operations">
     <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">MINE · WAREHOUSE</p><h1>{page.view==="overview"?"Overview":page.view==="handover"?"Daily Handover":"History"}</h1><p>Signed in · {page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>Lock station</button></fetcher.Form></header>
-    <OperationsNav view={page.view}/>{page.reworkCount>0&&<Link className="ps-rework-card" style={{display:"block",padding:16,borderRadius:12}} to="/packing?view=rework"><strong>ADMIN REWORK · {page.reworkCount} request(s)</strong><p>Products to repack with a linked voucher →</p></Link>}
+    <OperationsNav view={page.view}/>
     {page.view==="overview"?<section className="ps-panel po-panel po-overview"><div className="ps-section-heading"><h2>Today's overview</h2><span>{page.overview.today}</span></div><div className="po-metrics">
       <Metric label="Waiting to pack" value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?"Unassigned eligible orders":page.overview.waitingPickup+" store pickups included"}/>
       <Metric label="Assigned" value={page.overview.assigned} description={page.overview.awaitingLabel+" awaiting completion review"}/>
@@ -81,4 +81,5 @@ export default function PackingOperations(){
     </section>{page.overview.waitingError&&<p className="ps-feedback ps-info">{page.overview.waitingError}</p>}<small>Packing verification and scheduled pickup metrics include records captured since this update, not historical estimates.</small><Link className="po-primary-link po-start-packing" to="/packing?view=packing">{page.ownCount?"Resume my packing queue":"Start packing"} →</Link></section>:page.view==="handover"?<Handover key={page.handover.date} handover={page.handover}/>:<AuditHistory entries={page.history} query={page.query}/>}
   </main>;
 }
+
 

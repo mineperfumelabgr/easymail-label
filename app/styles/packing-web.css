@@ -26,3 +26,22 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
 
 .pw-brand img{display:block;width:clamp(128px,38vw,204px);height:auto;margin:0 auto 15px;object-fit:contain}
 .pw-brand span{margin-top:0}
+
+.ps-standalone .ps-rw{display:inline-block;background:#ede5ff;color:#58319a;font-size:12px;line-height:20px;letter-spacing:.04em;font-weight:750;border-radius:6px;padding:1px 7px}
+.ps-standalone .ps-rework-row{border-left:4px solid #8456ce}
+.ps-standalone .ps-queue-link:has(.ps-contents){display:grid;grid-template-columns:32px minmax(0,1fr)}
+.ps-contents{grid-column:2/-1;font-size:14px;overflow-wrap:anywhere}
+.ps-contents summary{cursor:pointer;color:#274989;padding:8px 0;font-weight:650;list-style:none}
+.ps-contents summary:before{content:"+ ";font-size:18px}
+.ps-contents[open] summary:before{content:"− "}
+.ps-contents>div{padding:5px 0}
+.ps-voucher-id{font-size:20px;color:#172536;padding:10px 0;overflow-wrap:anywhere}
+.ps-standalone .ps-sticky-order{position:sticky;top:0;z-index:5}
+.ps-selection-panel{scroll-margin-top:8px}
+.pw-login:has(.pw-keypad){padding:1.5dvh 16px}
+.pw-login:has(.pw-keypad) .pw-card{gap:clamp(4px,1.1dvh,12px)}
+.pw-login:has(.pw-keypad) .pw-brand img{max-height:12dvh;margin-bottom:4px}
+.pw-login .pw-keypad button{min-height:clamp(42px,10dvh,84px);padding:3px}
+.pw-login .pw-keypad{gap:1dvh}
+.pw-login .pw-dots{padding:1dvh 0}
+@media(max-height:600px){.pw-card:has(.pw-keypad) .pw-brand,.pw-card:has(.pw-keypad) h1+p,.pw-card:has(.pw-keypad) .pw-device{display:none}}
