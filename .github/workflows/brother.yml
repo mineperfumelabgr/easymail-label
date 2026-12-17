@@ -22,7 +22,7 @@ jobs:
       - name: Build debug APK
         working-directory: brother
         run: gradle --no-daemon :app:assembleDebug
-      - name: Upload diagnostic APK
+      - name: Upload Brother APK
         uses: actions/upload-artifact@v4
         with:
           name: mine-brother-apk
