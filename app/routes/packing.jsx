@@ -76,7 +76,7 @@ export async function action({request}){
   const identity=await packingIdentity(request,device);
   if(!identity)return redirect("/packing",{headers:noStoreHeaders()});
   const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan"].includes(intent);
-  const operation=["acsGenerate","acsPrintList","genikiFinalize","historyReprint"].includes(intent);
+  const operation=["acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
   if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
