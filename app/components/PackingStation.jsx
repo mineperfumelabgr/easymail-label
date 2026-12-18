@@ -176,7 +176,33 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       const stickyBottom=document.querySelector(".ps-sticky-order")?.getBoundingClientRect().bottom||0;
       if(rect.top<Math.max(0,stickyBottom)+12||rect.bottom>window.innerHeight-110)target.scrollIntoView({block:"center",behavior:"auto"});
     }
-  },[employee,warning,busy,notice?.error,skipOpen,stage,activeLine?.id,manualOpen]);
+    if(stage!=="products"||!target)return;
+    // Restore focus after navigation and tablet wake without interrupting other controls.
+    let frame;
+    function restore(){
+      if(document.hidden||!target.isConnected||target.disabled||input.current!==target)return;
+      if(document.activeElement===document.body||document.activeElement===document.documentElement)
+        target.focus({preventScroll:true});
+    }
+    function schedule(){
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(restore);
+    }
+    schedule();
+    const retry=setTimeout(restore,300);
+    window.addEventListener("focus",schedule);
+    window.addEventListener("pageshow",schedule);
+    document.addEventListener("visibilitychange",schedule);
+    target.addEventListener("blur",schedule);
+    return ()=>{
+      clearTimeout(retry);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("focus",schedule);
+      window.removeEventListener("pageshow",schedule);
+      document.removeEventListener("visibilitychange",schedule);
+      target.removeEventListener("blur",schedule);
+    };
+  },[employee,warning,busy,notice?.error,skipOpen,stage,activeLine?.id,manualOpen,verified,order.id]);
   function scan(e){
     e.preventDefault();
     if(busy||!employee||warning||notice?.error||manualOpen||!raw.trim())return;
@@ -237,7 +263,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
         {active&&<div className="ps-guided-scan">
           <div className="ps-inline-icon ps-scan-wait"><PsIcon name="scan" size={21}/><strong>{notice?.error?tr("Remove incorrect item"):tr("Waiting for barcode")}</strong>{!notice?.error&&<span className="ps-live-dot" aria-hidden="true"/>}</div>
           <form onSubmit={scan} className="ps-scanner">
-            <label className="ps-field">{tr("Barcode · ")}{line.title} {line.variantTitle||""}<input ref={input} value={raw} onChange={e=>setRaw(e.target.value)} disabled={busy||!employee||!!warning||!!notice?.error||manualOpen} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" placeholder={tr("Ready to scan…")}/></label>
+            <label className="ps-field">{tr("Barcode · ")}{line.title} {line.variantTitle||""}<input ref={input} inputMode="none" value={raw} onChange={e=>setRaw(e.target.value)} disabled={busy||!employee||!!warning||!!notice?.error||manualOpen} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" placeholder={tr("Ready to scan…")}/></label>
             <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||manualOpen||!raw.trim()}>{tr("Verify ")}<PsIcon name="arrow" size={17}/></button>
           </form>
           <small>{tr("Scan with your scanner. Enter confirms automatically and advances after the required quantity.")}</small>
