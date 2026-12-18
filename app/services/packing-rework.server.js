@@ -111,6 +111,7 @@ export async function reworkAction(admin,identity,form){
   const {shop,employee}=identity,id=String(form.get('reworkId')||''),intent=String(form.get('intent')||'');
   const task=await db.packingRework.findFirst({where:{shop,id,status:{in:['queued','packing','label']}}});
   if(!task)throw new Error('Packing request unavailable. Refresh.');
+  if(task.workflow==='review')throw new Error('Check cancellation in Daily Labels. Do not use this label.');
   if(intent==='reworkClaim'){
     await exactShipment(admin,shop,task);
     await db.$transaction(async tx=>{

@@ -10,6 +10,7 @@ export async function action({request}){
  const {admin,session,cors}=await authenticate.admin(request);
  try{
  const body=await request.json();
+ if(["create","replace"].includes(body.workflow))throw Error("Use the shipment action to issue a new voucher.");
  if(!body.workflow&&body.same===true&&!body.cancel){
    const {courierOrder}=await import('../services/admin-courier.server');
    const {shipments}=await courierOrder(admin,session.shop,body.orderId);

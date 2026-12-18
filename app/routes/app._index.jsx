@@ -342,12 +342,13 @@ export async function action({ request }) {
         if(!Number.isFinite(weight)||weight<=0)throw new Error("Enter a positive shipment weight.");
         const mode=f.get("cod-"+id);
         if (mode==="yes" && !String(f.get("amount-"+id)||"").trim()) throw new Error("Enter the COD amount to collect.");
+        const startedAt=Date.now();
         const r = await issue(admin, shop, id, carrier, weight, {
           employeeName:employee.name,pieces,pickupDate:batchPickupDate(f,id,athensDay(new Date())),
           codOverride:mode==="yes"?true:mode==="no"?false:null,
           codAmount:mode==="yes"?parseCodAmountOverride(f.get("amount-"+id)):null,
         });
-        issued.push(r.id);issuedRows.push({...r,stationFlow:"create"});
+        issued.push(r.id);issuedRows.push({...r,stationFlow:r.createdAt&&new Date(r.createdAt).getTime()>=startedAt?"create":"reprint"});
         try{await labelErrorTag(admin,id,carrier,false)}catch(err){messages.push(r.orderName+" · Error tag cleanup: "+err.message)}
         if (r.preparedBy) {
           try {
@@ -385,6 +386,7 @@ export async function action({ request }) {
   if(intent==="print"){await send(rows,"reprint");return {messages};}
   for (const row of rows) {
     try {
+      if((rowCancel||intent==="cancel")&&await db.packingRework.findFirst({where:{shop,shipmentId:row.id,status:"cancelling"}}))throw Error("Cancellation in progress.");
       if(row.carrier==="ACS"){
         if(isCourierTestShop(shop))throw new Error("ACS operations are disabled in the test store.");
         if(rowCancel){
@@ -568,7 +570,7 @@ export default function Workspace() {
         {["orders","daily"].includes(view)&&station.length>0&&<details style={{margin:"12px 0"}}>
           <summary>Packing Station · 50 most recent requests · {station.filter(t=>t.printError).length} errors</summary>
           <table><thead><tr><th>Order</th><th>Voucher</th><th>Task</th><th>Status</th></tr></thead><tbody>
-          {station.map(t=><tr key={t.id}><td>{t.orderName}</td><td>{t.voucher}</td><td>{({choice:"New shipment",repack:"Repack",reprint:"Reprint",replace:"Replacement",return:"Return coupon",create:"Label"})[t.workflow]}</td><td>{t.printError?"Error":({queued:"Pending",packing:"In progress",label:"In progress",completed:"Completed",cancelled:"Cancelled"})[t.status]}</td></tr>)}
+          {station.map(t=><tr key={t.id}><td>{t.orderName}</td><td>{t.voucher}</td><td>{({choice:"New shipment",repack:"Repack",review:"Check cancellation",reprint:"Reprint",replace:"Replacement",return:"Return coupon",create:"Label"})[t.workflow]}</td><td>{t.printError?"Error":({queued:"Pending",cancelling:"Cancelling",packing:"In progress",label:"In progress",completed:"Completed",cancelled:"Cancelled"})[t.status]}</td></tr>)}
           </tbody></table><small>Refresh for updates. Print-only jobs complete when Bluetooth transfer finishes.</small>
         </details>}
         {result && <PrintDocuments result={result}/>}

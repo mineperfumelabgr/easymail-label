@@ -1,3 +1,4 @@
+import {cancellationInfo} from "./rework-cancel.server";
 import db from "../db.server";
 import { packingOrder, packingLines, packingAction, packingToday, packingQueue, packingOrderSummary } from "../services/packing-station.server";
 import { rulesFor } from "../services/courier-workspace.server";
@@ -30,13 +31,14 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       return [{id:o.id,name:o.name,country:pickup?"GR":o.shippingAddress.countryCodeV2,recipient:pickup?(o.customer?.displayName||o.shippingAddress?.name||""):(o.shippingAddress?.name||o.customer?.displayName||""),carrier:pickup?PICKUP:rules[o.shippingAddress.countryCodeV2],pickup,cod:pickup?{enabled:false,amount:0}:orderCod(o),financialStatus:o.displayFinancialStatus,test:o.test,note:o.note||"",tags:o.tags||[],preview:orderThumbnails(o)}];
     }).filter(o=>(!country||o.country===country)&&(!carrier||(carrier==="Shipping"?!o.pickup:o.carrier===carrier)));
   const current=reservations.own[0]||null;
-  const tasks=lockedEmployeeId?await db.packingRework.findMany({where:{shop,status:{in:["queued","packing","label"]},OR:[{employeeId:null},{employeeId:lockedEmployeeId}]},orderBy:{createdAt:"asc"}}):[];
-  if(!current&&!p.get("after")&&tasks.length&&carrier!=="Pickup"){
-    const shipments=await db.courierShipment.findMany({where:{shop,id:{in:tasks.map(t=>t.shipmentId)}},select:{id:true,recipientName:true,country:true,codAmount:true}});
+  const tasks=lockedEmployeeId?await db.packingRework.findMany({where:{shop,status:{in:["queued","packing","label","cancelling"]},OR:[{employeeId:null},{employeeId:lockedEmployeeId}]},orderBy:{createdAt:"asc"}}):[];
+  if(tasks.length){
+    const shipments=await db.courierShipment.findMany({where:{shop,id:{in:tasks.map(t=>t.shipmentId)}},select:{id:true,recipientName:true,country:true,codAmount:true,voucher:true,carrier:true,status:true,orderId:true,sourceOrderId:true,preparedBy:true,pickupDate:true}});
     const byId=new Map(shipments.map(s=>[s.id,s]));
-    orders.unshift(...tasks.filter(t=>t.status==="queued"&&(!carrier||carrier==="Shipping"||carrier===t.carrier)&&(!country||country===byId.get(t.shipmentId)?.country)).map(t=>{
+    for(const t of tasks)t.cancelInfo=cancellationInfo(t,byId.get(t.shipmentId));
+    if(!current&&!p.get("after")&&carrier!=="Pickup")orders.unshift(...tasks.filter(t=>!t.employeeId&&["queued","cancelling"].includes(t.status)&&(!carrier||carrier==="Shipping"||carrier===t.carrier)&&(!country||country===byId.get(t.shipmentId)?.country)).map(t=>{
       const s=byId.get(t.shipmentId);
-      return {id:t.orderId,rework:t.id,name:t.orderName,country:s?.country||"",recipient:s?.recipientName||"",carrier:t.carrier,note:t.note,cod:{enabled:Number(s?.codAmount)>0},preview:orderThumbnails({lineItems:{nodes:t.items.map(i=>({...i,image:{url:i.image}}))}})};
+      return {id:t.orderId,...t.cancelInfo,name:t.orderName,country:s?.country||"",recipient:s?.recipientName||"",carrier:t.carrier,note:t.note,cod:{enabled:Number(s?.codAmount)>0},preview:orderThumbnails({lineItems:{nodes:t.items.map(i=>({...i,image:{url:i.image}}))}})};
     }));
   }
   const task=tasks.find(t=>t.pendingId===current?.id);
@@ -46,6 +48,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   let selected=null,lines=[],warning="";
   if(current){
     selected={id:current.orderId,name:current.orderName,carrier:current.carrier,pickup:current.carrier===PICKUP,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    if(task)Object.assign(selected,task.cancelInfo);
     try{
       const summary=await packingOrderSummary(admin,current.orderId);
       if(!summary||(!selected.pickup&&!summary.shippingAddress))throw new Error("Order or shipping address no longer available.");
