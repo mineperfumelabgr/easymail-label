@@ -24,7 +24,13 @@ function productName(language,n){
 export function announceProduct(language,n){
   sayResult("prompt",language,0,n);
 }
-function sayResult(kind,language,delay,next){
+function completionMessage(greek,carrier){
+  const courier=carrier==="ACS"?(greek?"Έι σι ες":"A C S"):
+    carrier==="Geniki"?(greek?"Γενική":"Yeniki"):"";
+  const message=greek?"Η παραγγελία ολοκληρώθηκε":"Order complete";
+  return courier?message+". "+courier:message;
+}
+function sayResult(kind,language,delay,next,carrier){
   stopScanVoice();
   voiceTimer=setTimeout(()=>{
     try{
@@ -33,7 +39,7 @@ function sayResult(kind,language,delay,next){
       if(!engine)return;
       const wrong=kind==="wrong",greek=language==="el";
       const result=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
-      const text=kind==="prompt"?productName(language,next):
+      const text=kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
         next&&!wrong?result+". "+productName(language,next):result;
       const utterance=new SpeechSynthesisUtterance(text);
       utterance.volume=1;
@@ -47,12 +53,12 @@ function sayResult(kind,language,delay,next){
     }catch{/* the visual result and beep still work */}
   },delay);
 }
-export function sound(kind,language,next){
+export function sound(kind,language,next,carrier){
   const notes={item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
 
-    if(language)sayResult(kind,language,notes[kind].length*130+15,next);
+    if(language)sayResult(kind,language,notes[kind].length*130+15,next,carrier);
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
     notes[kind].forEach((hz,i)=>{

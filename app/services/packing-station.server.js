@@ -303,7 +303,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
         await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),notesConfirmed:true,wishesConfirmed:true,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
       });
-      return {completed:true,orderName:pending.orderName,orderId:pending.orderId};
+      return {completed:true,carrier:pending.carrier,orderName:pending.orderName,orderId:pending.orderId};
     }
     const updated=await db.packingStationPending.updateMany({where,data:{verified:result.verified}});
     if(!updated.count)throw new Error("Packing session changed. Reload.");

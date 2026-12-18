@@ -519,7 +519,7 @@ export default function PackingStation({standalone=false}){
     if(r.error){
       if(/wrong shipping label|already verified/i.test(r.error))sound("wrong",language);
       else sound("error");
-    }else if(r.completed)sound("done",r.pickupReady?undefined:language);
+    }else if(r.completed)sound("done",r.pickupReady?undefined:language,undefined,r.carrier);
     else if(r.verified)sound("label",language);
   },[fetcher.data,language]);
   useEffect(()=>{

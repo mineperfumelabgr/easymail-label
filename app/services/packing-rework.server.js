@@ -144,7 +144,7 @@ export async function reworkAction(admin,identity,form){
         await tx.packingStationPending.deleteMany({where:{shop,id:task.pendingId,employeeId:employee.id}});
         await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:'completed',details:{...metrics(form),rework:true,note:task.note,items:task.items,shipmentId:row.id,voucher:row.voucher,labels,pieces:labels.length,assignedAt:task.createdAt.toISOString()}}});
       }
-    });return {completed:scan.complete,orderId:task.orderId,orderName:task.orderName,verified:scan.verified};
+    });return {completed:scan.complete,carrier:task.carrier,orderId:task.orderId,orderName:task.orderName,verified:scan.verified};
   }
   throw new Error('This action is not available for the current packing step.');
 }
