@@ -1,3 +1,5 @@
+import {createPortal} from "react-dom";
+import "../styles/scan-feedback.css";
 import {useTranslation} from "../components/Language";
 import {sound,useWork} from "../services/station-feedback";
 import {pickupCode} from "../services/packing-metrics";
@@ -133,6 +135,36 @@ function ProductPackagingGuide({line,scannerRef}){
     </div>
   </section>;
 }
+function ScanFeedback({notice,onConfirm}){
+  const tr=useTranslation();
+  const dialog=useRef(null),title=useRef(null),id=useId();
+  useEffect(()=>{
+    if(!notice.error)return;
+    const node=dialog.current;
+    node.showModal();
+    // A scanner sends Enter after every code. Keep focus off the confirmation button.
+    title.current.focus({preventScroll:true});
+    return ()=>node.close();
+  },[notice]);
+  if(!notice.error)return createPortal(
+    <div className="mine-scan-toast" role="status" aria-atomic="true">
+      <PsIcon name="check" size={54}/>
+      <strong>{tr("Correct product")}</strong>
+      <span>{notice.product}</span>
+    </div>,document.body);
+  return <dialog ref={dialog} className="mine-scan-error" role="alertdialog" aria-labelledby={id} aria-describedby={id+"-detail"}
+    onCancel={e=>e.preventDefault()}>
+    <PsIcon name="alert" size={52}/>
+    <h2 id={id} ref={title} tabIndex={-1}>{tr("Incorrect product")}</h2>
+    <div id={id+"-detail"}>
+      <p>{notice.text}</p>
+      <p className="mine-scan-expected">{tr("Expected product")}<br/><strong>{notice.product}</strong></p>
+      <p>{tr("Remove the incorrect or extra item before continuing.")}</p>
+    </div>
+    <button type="button" onClick={onConfirm}>{tr("Item removed — Continue scanning")}</button>
+  </dialog>;
+}
+
 function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,onCodChange,task}){
   const tr=useTranslation();
   const [counts,setCounts]=useState({});
@@ -203,12 +235,18 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       target.removeEventListener("blur",schedule);
     };
   },[employee,warning,busy,notice?.error,skipOpen,stage,activeLine?.id,manualOpen,verified,order.id]);
+  useEffect(()=>{
+    if(!notice||notice.error||notice.manual)return;
+    const timer=setTimeout(()=>setNotice(current=>current===notice?null:current),1300);
+    return ()=>clearTimeout(timer);
+  },[notice]);
   function scan(e){
     e.preventDefault();
     if(busy||!employee||warning||notice?.error||manualOpen||!raw.trim())return;
     const r=scanGuidedProduct(lines,counts,raw);
-    if(r.error){setNotice({error:true,text:tr(r.error)});task.work.wrong();sound("wrong");}
-    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,text:tr("Correct barcode · ")+activeLine.title});sound(allVerified(lines,r.counts,true)?"last":"item");}
+    const product=[activeLine.title,activeLine.variantTitle].filter(Boolean).join(" · ");
+    if(r.error){setNotice({error:true,product,text:tr(r.error)});task.work.wrong();sound("wrong");}
+    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item");}
     setRaw("");input.current?.focus();
   }
   function confirmManual(){
@@ -242,6 +280,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     fetcher.submit(data,{method:"post"});
   }
   return <section className={"ps-panel ps-work-panel "+(order.pickup?"ps-pickup-work":"")} aria-label={tr("Current order")}>
+    {notice&&!notice.manual&&<ScanFeedback notice={notice} onConfirm={()=>setNotice(null)}/>}
     {order.pickup&&<div className="ps-pickup-banner"><PsIcon name="box"/> <div><strong>{tr("Store pickup")}</strong><small>{tr("Prepare the shopping bag for collection. No courier label is required.")}</small></div></div>}{warning&&<p role="alert" className="ps-feedback ps-error">{tr(warning)}</p>}
 
     {!productsComplete&&<>
@@ -270,11 +309,10 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
           <ProductPackagingGuide key={line.id} line={line} scannerRef={input}/>
           {!notice?.error&&<button type="button" className="ps-secondary ps-manual-trigger" disabled={busy||!!warning} onClick={()=>{setManualOpen(v=>!v);setManualReason("");}} aria-expanded={manualOpen}>{tr("Unable to scan barcode")}</button>}
           {manualOpen&&<div className="ps-exception"><strong>{tr("Verify one item manually")}</strong><small>{tr("Check the actual product and size: ")}{line.title} · {line.variantTitle}{tr(". This exception is recorded.")}</small><fieldset><legend>{tr("Reason")}</legend>{Object.entries(manualReasons).map(([id,label])=><label key={id}><input type="radio" name="manual-reason" value={id} checked={manualReason===id} onChange={()=>setManualReason(id)}/>{tr(label)}</label>)}</fieldset><div className="ps-actions"><button type="button" disabled={busy||!manualReason} onClick={confirmManual}>{tr("Confirm 1 item manually")}</button><button type="button" className="ps-secondary" onClick={()=>{setManualOpen(false);setManualReason("");}}>{tr("Cancel")}</button></div></div>}
-          {notice?.error&&<div role="alert" className="ps-feedback ps-error">{notice.text}<div className="ps-error-recovery"><p>{tr("Remove the incorrect or extra item before continuing.")}</p><button type="button" className="ps-secondary" onClick={()=>setNotice(null)}>{tr("Item removed — Continue scanning")}</button></div></div>}
         </div>}
       </div>;
     })}</div>
-    {notice&&!notice.error&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
+    {notice?.manual&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
     {stage==="notes"&&note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note ps-note-final "+(noteConfirmed?"ps-note-confirmed":stage==="notes"?"ps-note-active":"")} aria-label={tr("Order notes")}><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?tr("Order notes · Confirmed"):stage==="notes"?tr("NEXT ACTION · Follow order notes"):tr("Order notes · Check after products")}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy||!!warning||(!noteConfirmed&&stage!=="notes")} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?tr("✓ Notes read & followed"):tr("Confirm notes read & followed")}</button></section>}
     {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></section>}
 {stage==="wishes"&&    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Handwritten wishes card")}>
