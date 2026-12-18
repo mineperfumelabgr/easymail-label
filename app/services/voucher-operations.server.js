@@ -23,13 +23,14 @@ export function trackingForOperation(existing,newNumbers,carrier,removed=[]){
 }
 
 export async function operationContext(admin,shop,{orderId,shipmentId,voucher,carrier,mode="new"}){
-  let prior=shipmentId?await db.courierShipment.findFirst({where:{id:shipmentId,shop}}):null;
-  if(shipmentId&&!prior)throw new Error("Shipment unavailable. Reload Daily Labels.");
+  let prior=mode==="replace"&&shipmentId?await db.courierShipment.findFirst({where:{id:shipmentId,shop}}):null;
+  if(mode==="replace"&&shipmentId&&!prior)throw new Error("Shipment unavailable. Reload Daily Labels.");
   orderId=prior?.sourceOrderId||prior?.orderId||orderId;
   if(!isOrder(orderId))throw new Error("Choose a shipment linked to a Shopify order.");
   const {data}=await withOrderContacts(admin,operationQuery,{id:orderId});
   const order=data.order;
   if(!order||isPosOrder(order)||order.cancelledAt||!order.shippingAddress)throw new Error("This order cannot be shipped.");
+  if(order.displayFulfillmentStatus!=="FULFILLED")throw Error("Complete the order in Packing Station first.");
   if(!prior&&mode==="replace"){
     if(carrier!=="ACS"||!/^\d+$/.test(voucher||""))throw new Error("Choose the original voucher in Daily Labels.");
     const snapshot=await db.acsTrackingSnapshot.findFirst({where:{shop,orderId,voucherNo:voucher}});
@@ -94,6 +95,7 @@ export async function issueOrderVoucher(admin,shop,input){
   if(!/^[a-f0-9-]{36}$/.test(input.token||""))throw new Error("Invalid operation. Reload this page.");
   // The form token identifies one operation; duplicate submissions never issue twice.
   let row=await db.courierShipment.findFirst({where:{shop,reference:input.token}});
+  if(row&&(row.orderId!==mode+":"+input.token||(input.orderId&&row.sourceOrderId!==input.orderId)))throw Error("Operation token belongs to another shipment.");
   if(row?.voucher)return finishVoucherTracking(admin,shop,row.id);
   if(row)throw new Error("This request is already being processed or requires verification. Open Daily Labels; do not submit another voucher.");
   const {order,prior,fulfillments}=await operationContext(admin,shop,input);

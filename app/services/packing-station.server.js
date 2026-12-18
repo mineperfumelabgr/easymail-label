@@ -46,7 +46,7 @@ async function shipmentFor(shop,order){
 }
 
 function numbersFor(row){
-  if(!row?.voucher)throw new Error("No issued voucher found. Review the shipment in Prepare Orders.");
+  if(!row?.voucher)throw new Error("No issued voucher found. Review the shipment in Daily Labels.");
   const numbers=[...new Set((Array.isArray(row.labels)&&row.labels.length?row.labels:[row.voucher]).map(scanCode).filter(Boolean))];
   if(numbers.length<Number(row.pieces||1))throw new Error("Not all parcel numbers are available.");
   return numbers;
@@ -55,7 +55,7 @@ import {WAIT,finishShipment} from "./packing-fulfillment.server";
 async function confirmedShipment(admin,shop,pending,strict=false){
   const order=await packingOrder(admin,pending.orderId);
   const row=await shipmentFor(shop,order);
-  if(!row?.voucher||row.carrier!==pending.carrier)throw new Error("The issued voucher could not be confirmed. Review Prepare Orders.");
+  if(!row?.voucher||row.carrier!==pending.carrier)throw new Error("The issued voucher could not be confirmed. Review Daily Labels.");
   const labels=numbersFor(row);
   if(!strict&&[WAIT,"Submitting fulfillment"].includes(row.status))return {row,labels,order};
   const tracking=new Set(order.fulfillments.filter(f=>f.status!=="CANCELLED").flatMap(f=>f.trackingInfo.map(t=>scanCode(t.number))));
@@ -130,7 +130,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       if(!delivery)throw new Error("Mixed or unavailable delivery groups. Review in Shopify.");
       if(delivery===PICKUP)readyPickupGroups(details);
       else if(isStorePickup(details)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("Shipping address unavailable. Refresh the list.");
-      if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Prepare Orders.");
+      if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Daily Labels.");
       rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:delivery===PICKUP?PICKUP:rules[o.shippingAddress.countryCodeV2],position:rows.length,pickupDate:delivery===PICKUP?null:pickupDate});
     }
     try{
@@ -221,8 +221,8 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pickupDate=batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
     const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
     const order=await packingOrder(admin,id);
-    if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Prepare Orders.");
-    if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Prepare Orders.");
+    if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Daily Labels.");
+    if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Daily Labels.");
     const lines=await packingLines(admin,order);
     let checks;
     try{checks=f.has("checks")?JSON.parse(String(f.get("checks"))):f.getAll("scan").map(code=>({type:"scan",code:String(code)}));}catch{throw new Error("Invalid product checks.");}
