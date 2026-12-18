@@ -1,7 +1,7 @@
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
 import {useTranslation,useStationLanguage} from "../components/Language";
-import {sound,useWork,stopScanVoice,announceProduct} from "../services/station-feedback";
+import {sound,useWork,stopScanVoice,announceProduct,announceStep} from "../services/station-feedback";
 import {pickupCode} from "../services/packing-metrics";
 import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
@@ -211,13 +211,19 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const canStart=!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
-    const timer=setTimeout(()=>announceProduct(language,1),120);
+    const timer=setTimeout(()=>announceProduct(language,1,activeLine),120);
     return ()=>clearTimeout(timer);
-  },[canStart,language,order.id]);
+  },[canStart,language,order.id,activeLine?.id]);
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
   const step=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
   const stage=step==="shipping"&&!flyer?"flyer":step;
+  useEffect(()=>{
+    if(stage==="products"||warning||!employee)return;
+    const prompt=stage==="shipping"&&order.pickup?"bag":stage;
+    const timer=setTimeout(()=>announceStep(language,prompt,samples),notice?1300:80);
+    return ()=>clearTimeout(timer);
+  },[stage,language,samples,order.id,order.pickup,warning,employee?.id]);
   const complete=stage==="shipping"&&!notice?.error;
   const validShipping=order.rework||order.pickup||["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
 
@@ -268,7 +274,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     const r=scanGuidedProduct(lines,counts,raw);
     const product=[activeLine.title,activeLine.variantTitle].filter(Boolean).join(" · ");
     if(r.error){setNotice({error:true,product,text:tr(r.error)});task.work.wrong();sound("wrong",language);}
-    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item",language,verified+1<required?verified+2:null);}
+    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item",language,verified+1<required?verified+2:null,undefined,nextPackingLine(lines,r.counts));}
     setRaw("");input.current?.focus();
   }
   function confirmManual(){
@@ -277,7 +283,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     if(result.error)return;
     setCounts(result.counts);setChecks(old=>[...old,{type:"manual",id:activeLine.id,reason:manualReason}]);
     setNotice({error:false,manual:true,text:tr("Manually verified · ")+activeLine.title+" · "+tr(manualReasons[manualReason])});
-    setManualOpen(false);setManualReason("");setRaw("");sound(allVerified(lines,result.counts,true)?"last":"item",language,verified+1<required?verified+2:null);
+    setManualOpen(false);setManualReason("");setRaw("");sound(allVerified(lines,result.counts,true)?"last":"item",language,verified+1<required?verified+2:null,undefined,nextPackingLine(lines,result.counts));
   }
   const [pickupStatus,report]=useState(""),[sending,sendLabel]=useState(false),[code,change]=useState("");
   const pickupInput=useRef(null);
@@ -398,6 +404,16 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   useEffect(()=>{
     if(ready&&!busy&&!printing&&!scanError&&pending.state==="label")input.current?.focus();
   },[ready,busy,printing,scanError,pending.state,verified.length]);
+  const spokenPrompt=useRef(null);
+  const prompt=ready?"label":task.note&&task.done.note!==task.note?"notes":
+    task.samples&&task.done.samples!==task.samples?"samples":"wishes";
+  useEffect(()=>{
+    const key=[pending.id,task.language,prompt].join(":");
+    if(pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
+    const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},180);
+    return ()=>clearTimeout(timer);
+  },[pending.id,pending.state,task.language,prompt,task.samples,scanError,busy]);
+  useEffect(()=>stopScanVoice,[]);
   function send(intent){
     if(busy||scanError)return;
     if(intent==="label"){

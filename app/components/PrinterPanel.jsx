@@ -1,6 +1,6 @@
 import {useTranslation} from "../components/Language";
 import {LanguagePicker} from "./Language";
-import {sound} from "../services/station-feedback";
+import {sound,stopScanVoice} from "../services/station-feedback";
 import {useEffect,useState} from "react";
 import {Link} from "react-router";
 import {restoreReason,warmPrinter,printerSettings,printerInfo,connectPrinter,savePrinterSettings,printShippingPdf,supported,isAndroid} from "../services/bluetooth-printer.client";
@@ -63,8 +63,8 @@ export function PrinterPanel({settings}){
   return <main className="packing-station ps-standalone"><Link to="/packing">{tr("← Overview")}</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
       <LanguagePicker/><h2>{tr("Printer settings")}</h2>
-      <label className="ps-field">{tr("Packing sounds")}<select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);sound("done")}}>
-          <option value="on">{tr("On")}</option><option value="off">{tr("Off")}</option>
+      <label className="ps-field">{tr("Packing sounds")}<select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);stopScanVoice();sound("done")}}>
+          <option value="on">{tr("Basic")}</option><option value="full">{tr("Full voice guide")}</option><option value="off">{tr("Off")}</option>
         </select>
       </label><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
       {!config?<p>{tr("Use Chrome on the Android packing tablet.")}</p>:<>
