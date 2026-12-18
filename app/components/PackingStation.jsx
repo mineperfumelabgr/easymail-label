@@ -7,9 +7,9 @@ import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
 function WishesPhoto(){
   const tr=useTranslation();
-  return <img src="/packing-guide/wishes-card.webp" alt={tr("Handwritten wishes card")}
-    width={480} height={600}
-    style={{display:"block",width:"100%",height:"clamp(140px,24dvh,245px)",objectFit:"contain",borderRadius:12,background:"#f1eee8"}}/>;
+  return <img src="/packing-guide/wishes-white.webp" alt={tr("Handwritten wishes card")}
+    width={800} height={1067}
+    style={{display:"block",width:"min(100%, clamp(182px,31.2dvh,319px))",margin:"0 auto",height:"auto",aspectRatio:"1.3",objectFit:"cover",borderRadius:12}}/>;
 }
 function Finish({task}){
   const tr=useTranslation();
