@@ -1,7 +1,7 @@
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
-import {useTranslation} from "../components/Language";
-import {sound,useWork} from "../services/station-feedback";
+import {useTranslation,useStationLanguage} from "../components/Language";
+import {sound,useWork,stopScanVoice} from "../services/station-feedback";
 import {pickupCode} from "../services/packing-metrics";
 import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
@@ -167,6 +167,11 @@ function ScanFeedback({notice,onConfirm}){
 
 function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher,employee,onCodChange,task}){
   const tr=useTranslation();
+  const language=useStationLanguage();
+  useEffect(()=>{
+    try{window.speechSynthesis?.getVoices();}catch{/* optional on older tablets */}
+    return stopScanVoice;
+  },[language]);
   const [counts,setCounts]=useState({});
   const [checks,setChecks]=useState([]);
   const [manualOpen,setManualOpen]=useState(false);
@@ -245,8 +250,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     if(busy||!employee||warning||notice?.error||manualOpen||!raw.trim())return;
     const r=scanGuidedProduct(lines,counts,raw);
     const product=[activeLine.title,activeLine.variantTitle].filter(Boolean).join(" · ");
-    if(r.error){setNotice({error:true,product,text:tr(r.error)});task.work.wrong();sound("wrong");}
-    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item");}
+    if(r.error){setNotice({error:true,product,text:tr(r.error)});task.work.wrong();sound("wrong",language);}
+    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item",language);}
     setRaw("");input.current?.focus();
   }
   function confirmManual(){

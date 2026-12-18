@@ -1,8 +1,37 @@
 import {useEffect,useRef} from "react";
 let audio;
-export function sound(kind){
+let voiceTimer,spoken;
+export function stopScanVoice(){
+  clearTimeout(voiceTimer);
+  if(spoken){
+    try{window.speechSynthesis.cancel()}catch{/* speech unavailable */}
+    spoken=null;
+  }
+}
+function sayResult(kind,language,delay){
+  stopScanVoice();
+  voiceTimer=setTimeout(()=>{
+    try{
+      if(document.hidden||localStorage.getItem("mine.station.sound")==="off")return;
+      const engine=window.speechSynthesis;
+      if(!engine)return;
+      const wrong=kind==="wrong",greek=language==="el";
+      const text=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
+      const utterance=new SpeechSynthesisUtterance(text);
+      utterance.lang=greek?"el-GR":"en-US";
+      const voices=engine.getVoices().filter(v=>v.lang.toLowerCase().split(/[-_]/)[0]===language);
+      const preferred=voices.find(v=>v.localService&&v.lang===utterance.lang)||voices.find(v=>v.localService)||voices[0];
+      if(preferred)utterance.voice=preferred;
+      utterance.onend=utterance.onerror=()=>{if(spoken===utterance)spoken=null};
+      spoken=utterance;
+      engine.speak(utterance);
+    }catch{/* the visual result and beep still work */}
+  },delay);
+}
+export function sound(kind,language){
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
+    if(language)sayResult(kind,language,kind==="item"?145:275);
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
     const notes={item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
