@@ -8,7 +8,7 @@ export function CustomerReturnLink({row,params}:{row?:VoucherRow|null;params:URL
   if(!row||!canCreateGenikiReturn(row))return null;
   const p=new URLSearchParams([...params].filter(([key])=>['shop','host','embedded'].includes(key)));
   p.set('shipment',row.id);p.set('section','return');
-  return <Link className="voucher-action return-voucher-button" to={'/app/geniki-operations?'+p+'#customer-return'}>{row.returnSerial?'Print customer return':'Create customer return'}</Link>;
+  return <Link className="voucher-action return-voucher-button" to={'/app/geniki-operations?'+p+'#customer-return'}>{row.returnSerial?'Review customer return':'Create customer return'}</Link>;
 }
 export function DailyVoucherActions({row,params,sandbox}:{row:VoucherRow;params:URLSearchParams;sandbox:boolean}){
   if(!row.voucher||['Cancelled','Superseded'].includes(row.status||''))return null;

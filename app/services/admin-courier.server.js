@@ -89,6 +89,8 @@ export async function runAdminCourier(admin,shop,input) {
   const {genikiCustomerReturn}=await import('./geniki-customer-return.server');
   const form=new FormData();
   form.set('id',selected.id);form.set('requested','on');form.set('days',String(input.days||30));
-  const result=await genikiCustomerReturn(shop,form);
+  if(input.notifyCustomer!==true)throw Error('Refresh the app to confirm customer notification.');
+  form.set('notifyCustomer','yes');
+  const result=await genikiCustomerReturn(shop,form,admin);
   return {ok:true,message:result.message,shipmentId:selected.id,returnCoupon:true};
 }

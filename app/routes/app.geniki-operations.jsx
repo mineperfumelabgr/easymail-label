@@ -73,10 +73,7 @@ export async function action({ request }) {
     }
     if(op==="fulfill")throw Error("Use the packing tablet for fulfillment.");
     if (op === "order-return") {
-      const result=await genikiCustomerReturn(shop,f);
-      const row=await db.courierShipment.findFirstOrThrow({where:{shop,id:String(f.get("id"))}});
-      if(!(row.sourceOrderId||row.orderId).startsWith("gid://"))return result;
-      return await dispatchVoucher(admin,shop,row,"return");
+      return await genikiCustomerReturn(shop,f,admin);
     }
 
     if (op === "print") {
@@ -147,9 +144,9 @@ export default function Operations() {
   return (
     <main className="courier operations">
       <header><h1>Geniki Operations</h1><p>Manage manual shipments, customer-requested returns and order tag settings.</p><nav aria-label="Geniki operations">{[["manual","Manual shipments"],["return","Customer returns"],["tags","Order tag settings"]].map(([part,label])=><Link key={part} to={target(part)} aria-current={section===part?"page":undefined}>{label}</Link>)}</nav></header>
-      {section==="return"&&!row&&<section id="customer-returns"><h2>Customer returns</h2><p>Choose a shipment originally sent with Geniki. Create the return only when the customer requests it; nothing is sent automatically.</p>
+      {section==="return"&&!row&&<section id="customer-returns"><h2>Customer returns</h2><p>Choose a shipment originally sent with Geniki. Create the return only when the customer requests it; confirm to notify the customer through Shopify.</p>
         <Form method="get" className="controls">{[...params].filter(([key])=>["host","shop","embedded"].includes(key)).map(([key,value])=><input key={key} type="hidden" name={key} value={value}/>)}<input type="hidden" name="section" value="return"/><label>Find a Geniki shipment <input name="q" defaultValue={query} placeholder="Order, customer, email or voucher"/></label><button>Search shipments</button></Form>
-        <div className="return-shipment-list">{returnShipments.map(shipment=><article key={shipment.id}><div><strong>{shipment.orderName}</strong><span>{shipment.recipientName||shipment.customerName||""} · {shipment.country}</span><TrackingNumber carrier="Geniki" number={shipment.voucher}/></div><Link className="voucher-action return-voucher-button" to={target("return",shipment.id)+"#customer-return"}>{shipment.returnSerial?"Send return to Packing Station":"Create customer return"}</Link></article>)}</div>
+        <div className="return-shipment-list">{returnShipments.map(shipment=><article key={shipment.id}><div><strong>{shipment.orderName}</strong><span>{shipment.recipientName||shipment.customerName||""} · {shipment.country}</span><TrackingNumber carrier="Geniki" number={shipment.voucher}/></div><Link className="voucher-action return-voucher-button" to={target("return",shipment.id)+"#customer-return"}>{shipment.returnSerial?"Review customer return":"Create customer return"}</Link></article>)}</div>
         {!returnShipments.length&&<p>No eligible Geniki shipments found. Returns are available for Shopify orders already shipped with Geniki.</p>}
       </section>}
       {row && (
@@ -158,22 +155,23 @@ export default function Operations() {
           <p>
             Voucher <strong><TrackingNumber carrier="Geniki" number={row.voucher}/></strong> · {row.status}
           </p>
-          <Form method="post">
+          {section!=="return" && <Form method="post">
             <input type="hidden" name="id" value={row.id} />
             <button disabled={busy} name="op" value="print">
               Send label to Packing Station
             </button>
-          </Form>
+          </Form>}
           {row.voucher &&
             (row.sourceOrderId || row.orderId).startsWith(
               "gid://shopify/Order/",
             ) &&
             !["Cancelled", "Superseded"].includes(row.status) && (
               <details id="customer-return" open={section==="return" || undefined}>
-                <summary className="action-tile return-action">{row.returnSerial?"Send return to Packing Station":"Create customer return"}</summary>
-                <p>Generate a return coupon only when requested by the customer. It is not sent automatically and does not replace the original outbound tracking.</p>
+                <summary className="action-tile return-action">{row.returnSerial?"Review customer return":"Create customer return"}</summary>
+                <p>Approve the return in Shopify first. Shopify will email the return label to the order email. Nothing goes to Packing Station.</p>
                 <Form method="post">
                   <input type="hidden" name="id" value={row.id} />
+                  <label><input type="checkbox" required name="notifyCustomer" value="yes" /> Attach to the open Shopify return and notify the customer</label>
                   {row.returnSerial ? (
                     <p>Return coupon {row.returnSerial}</p>
                   ) : (
@@ -195,12 +193,12 @@ export default function Operations() {
                       </label>
                     </>
                   )}
-                  <button disabled={busy} name="op" value="order-return">
-                    {row.returnSerial
-                      ? "Send return to Packing Station"
+                  <button disabled={busy || !!row.returnDeliveryId} name="op" value="order-return">
+                    {row.returnDeliveryId ? "Already attached to Shopify" : row.returnSerial
+                      ? "Send saved coupon to customer"
                       : row.returnPending
-                        ? "Retrieve return coupon"
-                        : "Create return + send to Packing Station"}
+                        ? "Retrieve coupon and notify customer"
+                        : "Create coupon and notify customer"}
                   </button>
                 </Form>
               </details>

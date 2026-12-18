@@ -15,7 +15,7 @@ export async function action({request}) {
     const input=await request.json();
     const plan=input.operation==='additional'?await planShipment(admin,input):null;
     const result=await runAdminCourier(admin,shop,input);
-    if(result.ok&&result.shipmentId&&['additional','replace','return'].includes(input.operation)){
+    if(result.ok&&result.shipmentId&&['additional','replace'].includes(input.operation)){
       try{
         const sent=plan?await dispatchNewShipment(admin,shop,input,result,plan):await dispatchVoucher(admin,shop,{id:result.shipmentId},input.operation,input.orderId);
         result.message=sent.message;

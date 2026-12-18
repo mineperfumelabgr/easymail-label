@@ -166,6 +166,9 @@ model CourierShipment {
   sourceOrderId String?
   returnPending Boolean @default(false)
   returnSerial String?
+  returnTargetId String? @unique
+  returnDeliveryId String?
+  returnSending Boolean @default(false)
   previousId String? @unique
   weight Float?
   codAmount Float?

@@ -76,7 +76,7 @@ test('carrier cancellation refusal cannot mark the voucher cancelled',async()=>{
 test('Geniki return uses the existing coupon flow without creating a Shopify return or refund',async()=>{
  const f=fixture();f.shipments[0].carrier='Geniki';let args;
  f.returnCoupon=async(shop,form)=>{args=[shop,form.get('id'),form.get('days')];return {message:'Return ready'};};
- const result=await runAdminCourier({},'shop',input({operation:'return',shipmentId:'row',days:30}));
+ const result=await runAdminCourier({},'shop',input({operation:'return',notifyCustomer:true,shipmentId:'row',days:30}));
  assert.deepEqual(args,['shop','row','30']);assert.equal(result.returnCoupon,true);assert.equal(f.calls.length,0);
 });
 test('a Packing Station reservation blocks admin writes without contacting the carrier',async()=>{
