@@ -5,6 +5,11 @@ import {sound,useWork,stopScanVoice,announceProduct} from "../services/station-f
 import {pickupCode} from "../services/packing-metrics";
 import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
+function SamplesPhoto(){
+  const tr=useTranslation();
+  return <img src="/packing-guide/samples-2ml.webp" alt={tr("Complimentary samples")+" · 2 ml"}
+    width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 84%",borderRadius:12}}/>;
+}
 function WishesPhoto(){
   const tr=useTranslation();
   return <img src="/packing-guide/wishes-white.webp" alt={tr("Handwritten wishes card")}
@@ -15,7 +20,7 @@ function Finish({task}){
   const tr=useTranslation();
   const {done,set,note,samples}=task;
   if(done.note!==note&&note)return <section className="ps-note ps-note-active"><h3>{tr("Order notes")}</h3><p>{note}</p><button onClick={()=>set({note})}>{tr("Confirm notes read & followed")}</button></section>;
-  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><button onClick={()=>set({samples})}>{tr("Confirm samples added")}</button></section>;
+  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><SamplesPhoto/><button onClick={()=>set({samples})}>{tr("Confirm samples added")}</button></section>;
   if(!done.wishes)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Write the wishes card")}</h3><WishesPhoto/><button onClick={()=>set({wishes:true})}>{tr("Confirm card written & added")}</button></section>;
   return <p>{tr("Close the parcel and apply the shipping label.")}</p>;
 }
@@ -331,7 +336,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     })}</div>
     {notice?.manual&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
     {stage==="notes"&&note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note ps-note-final "+(noteConfirmed?"ps-note-confirmed":stage==="notes"?"ps-note-active":"")} aria-label={tr("Order notes")}><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?tr("Order notes · Confirmed"):stage==="notes"?tr("NEXT ACTION · Follow order notes"):tr("Order notes · Check after products")}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy||!!warning||(!noteConfirmed&&stage!=="notes")} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?tr("✓ Notes read & followed"):tr("Confirm notes read & followed")}</button></section>}
-    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></section>}
+    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div><SamplesPhoto/><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></section>}
 {stage==="wishes"&&    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Handwritten wishes card")}>
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{wishesConfirmed?tr("COMPLETED"):stage==="wishes"?tr("NEXT ACTION"):tr("REQUIRED FOR EVERY ORDER")}</p><h3>{tr("Write the wishes card")}</h3><p>{tr("Use the customer name in the top bar. Write the personal message and place the card inside the ")}{order.pickup?tr("shopping bag"):tr("parcel")}.</p></div></div>
       <WishesPhoto/>
