@@ -1,4 +1,9 @@
 export default {
+  "Wrong shipping label": "Λάθος ετικέτα αποστολής",
+  "Label already scanned": "Η ετικέτα έχει ήδη σαρωθεί",
+  "Barcodes still to scan": "Barcode που απομένουν για σάρωση",
+  "Check the parcel and scan the matching shipping label.": "Ελέγξτε το δέμα και σαρώστε τη σωστή ετικέτα αποστολής.",
+  "OK — Scan again": "Εντάξει — Νέα σάρωση",
   "Correct product": "Σωστό προϊόν",
   "Incorrect product": "Λάθος προϊόν",
   "Expected product": "Προϊόν που πρέπει να σαρώσετε",
