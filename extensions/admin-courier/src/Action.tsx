@@ -7,7 +7,7 @@ import {useEffect,useState} from 'preact/hooks';
 import {call,preview} from './api';
 export default ()=>render(<Actions/>,document.body);
 type Result={ok?:boolean;message:string;pending?:boolean;shipmentId?:string;returnCoupon?:boolean};
-const modes=[['reprint','Use existing voucher — print or send'],['create','Create voucher for unfulfilled order'],['additional','Generate additional voucher — keep previous'],['replace','Replace voucher — cancel previous'],['cancel','Cancel selected voucher'],['return','Geniki return voucher']];
+const modes=[['reprint','Reprint voucher'],['create','Create voucher for unfulfilled order'],['additional','New shipment · keep previous'],['replace','Replace voucher · cancel previous'],['cancel','Cancel selected voucher'],['return','Geniki return voucher']];
 export function Actions({printMode=false}:{printMode?:boolean}={}){
   const [data,setData]=useState<any>(null),[error,setError]=useState(''),[mode,setMode]=useState(printMode?'create':'reprint'),[employee,setEmployee]=useState(''),[date,setDate]=useState(''),[rows,setRows]=useState<any[]>([]),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[results,setResults]=useState<Record<string, Result>>({}),[history,setHistory]=useState<Record<string, Result>>({}),[expanded,setExpanded]=useState<Record<string,boolean>>({}),[dateOpen,setDateOpen]=useState(false),[sending,setSending]=useState(false);
   useEffect(()=>{preview().then(d=>{setData(d);setDate(d.date);if(d.orders.length===1)setExpanded({[d.orders[0].id]:true});setRows(d.orders.map(o=>({...o,include:!o.blocked&&!o.pickup,carrier:o.courier,pieces:1,weight:1,pickupDate:'',cod:String(o.cod||0),shipmentId:o.shipments.filter(s=>s.active).length===1?o.shipments.find(s=>s.active).id:'',fulfillmentId:o.fulfillments.length===1?o.fulfillments[0].id:'',days:30,forcePickup:false,reprintConfirmed:false,returnCoupon:false})));}).catch(e=>setError(e.message));},[]);
@@ -16,8 +16,7 @@ export function Actions({printMode=false}:{printMode?:boolean}={}){
   const hasVoucher=row=>row.shipments.some(s=>s.active);
   const reprinting=row=>mode==='reprint'||(mode==='create'&&hasVoucher(row));
   const needsEmployee=['create','replace','additional'].includes(mode)&&selected.some(row=>!reprinting(row));
-  const existing=!printMode&&mode==='reprint';
-  const actionLabel=printMode?'Prepare vouchers to print':mode==='additional'?'Generate new voucher':mode==='replace'?'Generate replacement voucher':modes.find(([v])=>v===mode)[1];
+  const actionLabel=mode==='additional'?'Create new shipment':mode==='cancel'?'Cancel voucher':'Send to Packing Station';
   function problem(row){
     if(reprinting(row)){
       if(!row.shipmentId)return 'Open details and choose the existing voucher to use.';
@@ -48,7 +47,7 @@ export function Actions({printMode=false}:{printMode?:boolean}={}){
         try{
           const voucher=row.shipments.find(s=>s.id===row.shipmentId&&s.active);
           const result=reprinting(row)
-            ?{ok:true,message:`${voucher.carrier} voucher ${voucher.voucher} ready to reprint.`,shipmentId:voucher.id,returnCoupon:row.returnCoupon}
+            ?await call('/api/admin-rework',{orderId:row.id,shipmentId:voucher.id,workflow:row.returnCoupon?'return':'reprint',same:true,confirm:true,token:row.token})
             :await call('/api/admin-courier',{...row,orderId:row.id,operation:mode,employee,pickupDate:row.pickupDate||date,confirm:true});
           setResults(all=>({...all,[row.id]:result}));
         }catch(e){setResults(all=>({...all,[row.id]:{message:e instanceof Error?e.message:String(e),ok:false}}));}
@@ -60,19 +59,15 @@ export function Actions({printMode=false}:{printMode?:boolean}={}){
     const result=results[row.id]||history[row.id];
     return result?.ok&&result.shipmentId?[{orderId:row.id,shipmentId:result.shipmentId,returnCoupon:Boolean(result.returnCoupon)}]:[];
   });
-  // Existing vouchers need no preparation or carrier request. New vouchers may
-  // only be printed or queued using the exact successful issuance result IDs.
-  const destinations=existing&&!selected.some(problem)?selected.map(row=>({orderId:row.id,shipmentId:row.shipmentId,returnCoupon:Boolean(row.returnCoupon)})):existing?[]:printable;
-  const reworkSelection=destinations.map(({orderId,shipmentId})=>({orderId,shipmentId}));
-  const canSend=!printMode&&['reprint','additional','replace'].includes(mode)&&destinations.length>0&&destinations.every(s=>!s.returnCoupon);
-  const printHref=destinations.length?'app:/app/admin-voucher-print?'+new URLSearchParams({selection:JSON.stringify(destinations)}):undefined;
+  const reworkSelection=printable.map(({orderId,shipmentId})=>({orderId,shipmentId}));
+  const canSend=mode==='additional'&&reworkSelection.length>0;
   const content=<s-stack direction="block" gap="base">
       {!data&&!error&&<s-spinner accessibilityLabel="Loading orders"/>}
       {error&&<s-banner tone="critical">{error}</s-banner>}
       {data&&<>
         <s-paragraph>{selected.length} of {rows.length} orders selected · maximum 50. Open an order only to review or change its settings.</s-paragraph>
-        {!printMode&&<s-select label="Action" value={mode} disabled={busy||sending||done} onChange={e=>{setMode(e.currentTarget.value);setConfirmed(false);}}>{modes.filter(([value])=>value!=='create'&&(value!=='return'||rows.length===1)).map(([value,label])=><s-option key={value} value={value}>{label}</s-option>)}</s-select>}
-        <s-paragraph>{mode==='reprint'?'Use the selected saved voucher: send packing work below, or choose Reprint here to print from admin.':mode==='additional'?'Step 1: generate a new voucher. Previous vouchers stay active; existing fulfillment status is preserved. Step 2: choose Send to Packing Station or Print here. Generating does not open a print page.':mode==='replace'?'Cancels only the selected voucher before generating its replacement. Once ready, choose Send to Packing Station or Print here.':mode==='cancel'?'Cancels only the selected carrier voucher. Shopify fulfillment is not cancelled.':mode==='return'?'Creates or reprints the existing Geniki return coupon. No Shopify return or refund is created.':'Creates vouchers for unfulfilled orders without an active voucher. If a voucher already exists, confirm reprinting it instead.'}</s-paragraph>
+        {!printMode&&<s-select label="Action" value={mode} disabled={busy||sending||done} onChange={e=>{setMode(e.currentTarget.value);setConfirmed(false);}}>{modes.filter(([value])=>(value!=='return'||rows.length===1)).map(([value,label])=><s-option key={value} value={value}>{label}</s-option>)}</s-select>}
+        <s-paragraph>{mode==='additional'?'Keep previous vouchers active. After creation, choose products and send the shipment to Packing Station.':mode==='replace'?'The selected voucher will be cancelled and its replacement sent to Packing Station.':mode==='cancel'?'Cancel the selected voucher only. Shopify fulfillment remains unchanged.':'Labels are printed on the packing tablet.'}</s-paragraph>
         {needsEmployee&&<>
           <s-select label="Prepared by" value={employee} disabled={busy||sending||done} onChange={e=>{setEmployee(e.currentTarget.value);setConfirmed(false);}}><s-option value="">Choose employee</s-option>{data.employees.map(e=><s-option key={e.id} value={e.id}>{e.name}</s-option>)}</s-select>
           <s-stack direction="inline" gap="small"><s-text>Pickup date for all orders: {date}</s-text><s-button variant="tertiary" disabled={busy||sending||done} onClick={()=>setDateOpen(!dateOpen)}>{dateOpen?'Hide date':'Change pickup date'}</s-button></s-stack>
@@ -95,35 +90,26 @@ export function Actions({printMode=false}:{printMode?:boolean}={}){
                 <s-date-field label="Pickup date override (optional)" value={row.pickupDate} disabled={busy||sending||done} onChange={e=>change(row.id,'pickupDate',e.currentTarget.value)}/>
                 {mode==='additional'&&<s-select label="Existing Shopify fulfillment" value={row.fulfillmentId} disabled={busy||sending||done} onChange={e=>change(row.id,'fulfillmentId',e.currentTarget.value)}><s-option value="">Choose fulfillment</s-option>{row.fulfillments.map(f=><s-option key={f.id} value={f.id}>{f.id.split('/').pop()} · {f.numbers.join(', ')}</s-option>)}</s-select>}
               </>}
-              {reprinting(row)&&row.shipments.find(s=>s.id===row.shipmentId)?.returnSerial&&<s-checkbox label="Print Geniki return coupon instead" checked={row.returnCoupon} disabled={busy||sending||done} onChange={e=>change(row.id,'returnCoupon',e.currentTarget.checked)}/>}
+              {reprinting(row)&&row.shipments.find(s=>s.id===row.shipmentId)?.returnSerial&&<s-checkbox label="Send Geniki return coupon instead" checked={row.returnCoupon} disabled={busy||sending||done} onChange={e=>change(row.id,'returnCoupon',e.currentTarget.checked)}/>}
               {mode==='return'&&<s-number-field label="Return coupon validity (days)" min={1} max={365} value={String(row.days)} disabled={busy||sending||done} onChange={e=>change(row.id,'days',e.currentTarget.value)}/>}
             </>}
             {results[row.id]&&<s-banner tone={results[row.id].pending?'info':results[row.id].ok?'success':'critical'}>{results[row.id].message}</s-banner>}
           </s-stack>
         </s-section>)}
-        {(printMode||!existing&&!done)&&printable.length>0&&<s-stack direction="block" gap="small">
-          <s-button variant="primary" href={printHref} disabled={busy||sending}>{printMode?'Open / print':'Print completed vouchers here'} · {printable.length} saved voucher(s)</s-button>
-          <s-paragraph>Opens the labels generated by this operation. Printing does not issue another voucher.</s-paragraph>
-        </s-stack>}
-        {!existing&&!done&&<s-checkbox label={`Confirm ${actionLabel} for ${selected.length} selected orders with the settings above`} checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.currentTarget.checked)}/>}
+        {!done&&<s-checkbox label={`Confirm ${actionLabel} for ${selected.length} selected orders with the settings above`} checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.currentTarget.checked)}/>}
         {done&&Object.values(results).some(r=>!r.ok&&!r.pending)&&<s-button disabled={busy||sending} onClick={()=>{const failed=new Set(Object.entries(results).filter(([,r])=>!r.ok).map(([id])=>id));setHistory(all=>({...all,...Object.fromEntries(Object.entries(results).filter(([,r])=>r.ok))}));setRows(all=>all.map(r=>({...r,include:failed.has(r.id)})));setResults({});setConfirmed(false);}}>Review and retry unsuccessful orders only</s-button>}
-        {done&&<s-paragraph>Results are retained here. Do not repeat an ambiguous request. Successful orders must not be reissued. Reopen this action to inspect current vouchers; use the saved voucher choices below to send packing work or print here.</s-paragraph>}
-        {!printMode&&destinations.length>0&&<s-paragraph>{existing?'Choose where to prepare and print these saved vouchers.':'Voucher generation is complete. Choose Send to Packing Station below or Print here in the footer. No print page opens unless you choose Print here.'}</s-paragraph>}
         {canSend&&!busy&&<ReworkPanel key={JSON.stringify(reworkSelection)} selection={reworkSelection} onBusyChange={setSending}/>}
-        {!printMode&&destinations.some(s=>s.returnCoupon)&&<s-paragraph>Return coupons can be printed here. To send rework, select an outbound shipping voucher.</s-paragraph>}
         <s-link href="app:/app?view=daily">Open voucher history and recovery</s-link>
       </>}
     </s-stack>;
   const disabled=!confirmed||busy||sending||done||!selected.length||(needsEmployee&&!employee)||selected.some(problem);
-  if(printMode)return <PrintFrame src={!(typeof navigator!=='undefined'&&/Android/i.test(navigator.userAgent||''))&&!busy&&printable.length?'/api/admin-courier-print?'+new URLSearchParams({selection:JSON.stringify(printable)}):undefined}>
+  if(printMode)return <PrintFrame>
     {content}
     <s-button variant="primary" disabled={disabled} loading={busy} onClick={execute}>{actionLabel} · {selected.length} order(s)</s-button>
-    {printable.length>0&&!busy&&<s-paragraph>Vouchers ready. On Android, use Open / print saved vouchers above. On desktop, you can also use Shopify’s Print button.</s-paragraph>}
   </PrintFrame>;
   return <ActionFrame busy={busy||sending} heading={rows.length>1?'Batch voucher functions':'Voucher functions'} loading={!data&&!error}>
     {content}
-    {(existing||(done&&destinations.length>0&&!busy))?
-      <s-button slot="primary-action" variant="primary" href={printHref} disabled={busy||sending||!destinations.length}>{existing?'Reprint here':'Print here'} · {destinations.length} order(s)</s-button>:
+    {!done&&
       <s-button slot="primary-action" type="button" variant="primary" disabled={disabled} loading={busy} onClick={execute}>{done&&!busy?'Completed':actionLabel+' · '+selected.length+' order(s)'}</s-button>}
   </ActionFrame>;
 }

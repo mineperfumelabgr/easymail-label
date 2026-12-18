@@ -1,0 +1,1 @@
+ALTER TABLE "PackingRework" ADD COLUMN "workflow" TEXT NOT NULL DEFAULT 'repack', ADD COLUMN "printError" BOOLEAN NOT NULL DEFAULT false;

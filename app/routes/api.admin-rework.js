@@ -8,6 +8,14 @@ export async function loader({request}){
 }
 export async function action({request}){
  const {admin,session,cors}=await authenticate.admin(request);
- try{return cors(Response.json(await queueRework(admin,session.shop,await request.json()),{headers}));}
+ try{
+ const body=await request.json();
+ if(!body.workflow&&body.same===true&&!body.cancel){
+   const {courierOrder}=await import('../services/admin-courier.server');
+   const {shipments}=await courierOrder(admin,session.shop,body.orderId);
+   const row=shipments.find(s=>s.id===body.shipmentId);
+   if(!row?.orderId?.startsWith("new:"))body.workflow="reprint";
+ }
+ return cors(Response.json(await queueRework(admin,session.shop,body),{headers}));}
  catch(e){return cors(Response.json({error:e.message},{status:400,headers}));}
 }

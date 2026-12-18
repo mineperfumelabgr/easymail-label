@@ -9,7 +9,7 @@ const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"
 export function OperationsNav({view,activeBatch=false}){
   const tr=useTranslation();
   const {manager}=useLoaderData();
-  const sections=[["overview",tr("Overview"),"▦"],["packing",tr("Packing Station"),"▣"],["handover",tr("Daily Handover"),"⇥"],["history",tr("History"),"↺"],["printer",tr("Printer settings"),"⚙"]];
+  const sections=[["overview",tr("Overview"),"▦"],["packing",tr("Packing Station"),"▣"],["handover",tr("Daily Handover"),"⇥"],["history",tr("History"),"↺"],["voice",tr("Voice settings"),"♫"],["printer",tr("Printer settings"),"⚙"]];
   if(manager)sections.push(["performance",tr("Performance"),"▥"],["staff",tr("Employees"),"♙"]);
   return <nav className="po-nav" aria-label={tr("Warehouse navigation")}>{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(key===view&&["handover","history"].includes(view)){e.preventDefault();document.querySelector(".po-operations .po-panel")?.scrollIntoView({block:"start"});return;}if(activeBatch&&key!==view&&!window.confirm(tr("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated.")))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
 }
