@@ -386,7 +386,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
         task.work.wrong();
         setBarcode("");
         reject(check.error);
-        sound("wrong");
+        sound("wrong",task.language);
         return;
       }
     }
@@ -472,7 +472,8 @@ export default function PackingStation({standalone=false}){
   const note=String(selected?.note||"").trim();
   const [dismissed,dismiss]=useState(null);
   const work=useWork(session,!!fetcher.data?.completed&&dismissed!==fetcher.data,lines);
-  const task={work,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
+  const language=useStationLanguage();
+  const task={work,language,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
   const [direct,enable]=useState(false);
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
@@ -495,8 +496,12 @@ export default function PackingStation({standalone=false}){
     const r=fetcher.data;
     if(!r||heard.current===r)return;
     heard.current=r;
-    if(r.error)sound(/wrong shipping label|already verified/i.test(r.error)?"wrong":"error");else if(r.completed)sound("done");else if(r.verified)sound("label");
-  },[fetcher.data]);
+    if(r.error){
+      if(/wrong shipping label|already verified/i.test(r.error))sound("wrong",language);
+      else sound("error");
+    }else if(r.completed)sound("done",r.pickupReady?undefined:language);
+    else if(r.verified)sound("label",language);
+  },[fetcher.data,language]);
   useEffect(()=>{
     if(!standalone)return;
     const frame=requestAnimationFrame(()=>{
