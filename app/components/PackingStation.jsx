@@ -339,6 +339,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </section>}
     {stage==="flyer"&&<section ref={nextAction} tabIndex={-1} className="ps-manual-step ps-manual-active">
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p></div></div>
+      <img src="/packing-guide/mine-flyer-mist.webp" alt={tr("Scent the package")+" · "+tr("Add the MINE story flyer.")}
+        width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 40%",borderRadius:12}}/>
       <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{tr("Package scented & flyer added")}</button>
     </section>}
     {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
