@@ -11,7 +11,7 @@ import {
   useLoaderData,
   useNavigation,
 } from "react-router";
-import { issue } from "../services/courier-workspace.server";
+
 import "../styles/courier.css";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
@@ -71,18 +71,7 @@ export async function action({ request }) {
       );
       return { ok:true, message: "Order tag rules saved." };
     }
-    if (op === "fulfill") {
-      const row = await db.courierShipment.findFirstOrThrow({
-        where: { id: String(f.get("id")), shop, carrier: "Geniki" },
-      });
-      if (!row.voucher || !row.orderId.startsWith("gid://shopify/Order/"))
-        throw new Error("Select a Shopify order voucher.");
-      const updated = await issue(admin, shop, row.orderId, "Geniki", 1);
-      return {
-        ok:true, message:
-          "Shopify fulfillment and tracking confirmed for " + updated.voucher,
-      };
-    }
+    if(op==="fulfill")throw Error("Use the packing tablet for fulfillment.");
     if (op === "order-return") {
       const result=await genikiCustomerReturn(shop,f);
       const row=await db.courierShipment.findFirstOrThrow({where:{shop,id:String(f.get("id"))}});
@@ -216,17 +205,6 @@ export default function Operations() {
                 </Form>
               </details>
             )}
-          {!row.fulfillmentId &&
-            row.voucher &&
-            row.orderId.startsWith("gid://shopify/Order/") && (
-              <Form method="post">
-                <input type="hidden" name="id" value={row.id} />
-                <button disabled={busy} name="op" value="fulfill">
-                  Sync fulfillment and tracking
-                </button>
-              </Form>
-            )}
-
         </section>
       )}
       {result && (

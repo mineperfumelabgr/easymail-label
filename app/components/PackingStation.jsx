@@ -459,7 +459,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       <p className="ps-feedback" role="status">{pending.state==="issuing"?tr("Shipment request in progress or awaiting recovery."):pending.message||tr("Review the existing courier request.")}</p>
       <button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check existing shipment & print")}</button>
       <button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("release")}>{tr("Return to queue if no voucher/request exists")}</button>
-      {standalone?<small>{tr("Ask your administrator to review this shipment in Shopify Prepare Orders.")}</small>:<Link to="/app">{tr("Review in Prepare Orders")}</Link>}
+      {standalone?<small>{tr("Ask your administrator to review this shipment in Shopify Daily Labels.")}</small>:<Link to="/app">{tr("Review in Daily Labels")}</Link>}
       <small>{tr("Do not generate another voucher for this package while its status is uncertain.")}</small>
     </>}
   </section>;
@@ -594,7 +594,7 @@ export default function PackingStation({standalone=false}){
     </div></main>;
   }
   return <main className={"packing-station "+(standalone?"ps-standalone":"")}>
-    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Prepare Orders")}</Link>}</header>
+    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Daily Labels")}</Link>}</header>
     {standalone&&<OperationsNav view="packing" activeBatch={own.length>0}/>}
     <Steps stage={pending?2:own.length?1:0} pickup={selected?.pickup}/>
     <div className="ps-operator"><div className="ps-operator-icon"><PsIcon name="user" size={23}/></div>

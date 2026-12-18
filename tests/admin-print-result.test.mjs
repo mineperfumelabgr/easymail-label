@@ -103,7 +103,7 @@ const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==
 test('batch keeps successful vouchers across retry without opening local print',async()=>{
  const calls=[];
  globalThis.document={body:{}};
- const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[{id:'fulfillment',numbers:[]}],shipments:[]}))};
+ const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:'FULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[{id:'fulfillment',numbers:[]}],shipments:[]}))};
  const g=globalThis.__resultUI={values:[],index:0,seen:false,fixture,call:async(path,input)=>{calls.push(input.orderId);if(input.orderId==='o2'&&calls.filter(id=>id==='o2').length===1)throw Error('Refused');return {ok:true,message:'Ready',shipmentId:'issued-'+input.orderId};}};
  const {default:mount}=await import('file://'+join(dir,'ui.mjs'));mount();
  const render=()=>{g.index=0;return nodes(g.root.type());};
@@ -114,32 +114,19 @@ test('batch keeps successful vouchers across retry without opening local print',
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  await tree.find(n=>n.props?.slot==='primary-action').props.onClick();tree=render();
  assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
- assert.ok(tree.some(n=>text(n)==='Review products'));
+ assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
  tree.find(n=>n.type==='s-button'&&text(n).startsWith('Review and retry')).props.onClick();tree=render();
- assert.ok(tree.some(n=>text(n)==="Review products"));
+ assert.ok(!tree.some(n=>n.props?.label==='Voucher'));
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  await tree.find(n=>n.props?.slot==='primary-action').props.onClick();tree=render();
- assert.deepEqual(calls,['o1','o2','o2']);assert.ok(tree.some(n=>text(n)==="Review products"));
+ assert.deepEqual(calls,['o1','o2','o2']);assert.ok(!tree.some(n=>n.props?.label==='Voucher'));
 });
-test('Print voucher requires existing-voucher confirmation and creates only missing vouchers in a compact mixed batch',async()=>{
- const calls=[];
- const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:n===1?'FULFILLED':'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[],shipments:n===1?[{id:'saved',carrier:'ACS',voucher:'OLD',active:true,status:'Issued'}]:[]}))};
- const g=globalThis.__resultUI={values:[],index:0,seen:false,fixture,call:async(path,input)=>{calls.push(input);return {ok:true,message:'Ready',shipmentId:'new'};}};
- const {Actions}=await import('file://'+join(dir,'ui.mjs'));
- const render=()=>{g.index=0;return nodes(Actions({printMode:true}));};
- render();g.effect();await new Promise(setImmediate);let tree=render();
- const button=()=>tree.find(n=>n.type==='s-button'&&text(n).startsWith('Send to Packing Station'));
- assert.equal(tree[0].type,'s-admin-print-action');assert.equal(tree[0].props.src,undefined);
- assert.equal(tree.filter(n=>n.type==='s-select'&&n.props.label==='Courier').length,0,'batch rows start collapsed');
- tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
- tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
- assert.equal(button().props.disabled,true,'global confirmation cannot bypass the existing voucher warning');
- tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Voucher already exists')).props.onChange({currentTarget:{checked:true}});tree=render();
- tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
- assert.equal(button().props.disabled,false);await button().props.onClick();tree=render();
- assert.deepEqual(calls.map(c=>[c.orderId,c.operation||c.workflow]),[['o1','reprint'],['o2','create']]);
- assert.equal(tree[0].props.src,undefined);
- assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
+test('Courier print targets are retired and fulfillment is absent from More actions',async()=>{
+ const {readdir,readFile}=await import('node:fs/promises');
+ const extensions=await readdir('extensions');
+ assert.ok(!extensions.some(name=>name.startsWith('admin-courier-print')));
+ const action=await readFile('extensions/admin-courier/src/Action.tsx','utf8');
+ assert.doesNotMatch(action,/printMode|PrintFrame|['"]create['"]/);
 });
 async function actionHarness(call){
  globalThis.document={body:{}};
@@ -171,14 +158,13 @@ test('new shipment queues only the newly returned voucher id',async()=>{
  assert.ok(!tree.some(n=>n.type==='s-button'&&text(n)==='Send to Packing Station'),'old voucher must not be sent while preparing a new one');
  assert.ok(!tree.some(n=>n.props?.href?.startsWith('app:/app/admin-voucher-print')));
  tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
- tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm Create new shipment')).props.onChange({currentTarget:{checked:true}});tree=render();
- const generate=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(generate),/Create new shipment/);await generate.props.onClick();tree=render();
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm Create and send new shipment')).props.onChange({currentTarget:{checked:true}});tree=render();
+ const generate=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(generate),/Create and send new shipment/);await generate.props.onClick();tree=render();
  assert.deepEqual(calls.map(c=>c.path),['/api/admin-courier'],'generation does not open or fetch any PDF');
  assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
- await tree.find(n=>n.type==='s-button'&&text(n)==='Review products').props.onClick();tree=render();
- assert.equal(JSON.parse(new URL(calls[1].path,'https://app.test').searchParams.get('selection'))[0].shipmentId,'new');
- await tree.find(n=>n.type==='s-button'&&text(n)==='Confirm · Send to Packing Station').props.onClick();
- assert.equal(calls[2].path,'/api/admin-rework');assert.equal(calls[2].input.shipmentId,'new');
- assert.equal(calls.filter(c=>c.path==='/api/admin-courier').length,1,'no repeat issuance after sending');
+ assert.equal(calls[0].input.shipmentId,undefined);
+ assert.equal(calls[0].input.shipments,undefined);
+ assert.equal(calls[0].input.operation,'additional');
+ assert.ok(!tree.some(n=>n.props?.label==='Voucher'));
 });
 test.after(async()=>{delete globalThis.__printResult;delete globalThis.__resultUI;delete globalThis.document;await rm(dir,{recursive:true,force:true});});

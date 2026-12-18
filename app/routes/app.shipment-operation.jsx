@@ -1,6 +1,6 @@
 import {randomUUID} from "node:crypto";
 import {Form,Link,useActionData,useLoaderData,useNavigation} from "react-router";
-import {dispatchVoucher} from "../services/packing-rework.server";
+import {dispatchVoucher,dispatchNewShipment,planShipment} from "../services/packing-rework.server";
 import {authenticate} from "../shopify.server";
 import db from "../db.server";
 import {operationContext,issueOrderVoucher,finishVoucherTracking} from "../services/voucher-operations.server";
@@ -9,7 +9,7 @@ import {OrderIdentity} from "../components/OrderIdentity";
 import {TrackingNumber} from "../components/TrackingNumber";
 import "../styles/courier.css";
 
-function selection(params){return {mode:params.get("mode")==="replace"?"replace":"new",orderId:params.get("order"),shipmentId:params.get("shipment"),voucher:params.get("voucher"),carrier:params.get("carrier")};}
+function selection(params){return {mode:params.get("mode")==="replace"?"replace":"new",orderId:params.get("order"),shipmentId:params.get("mode")==="replace"?params.get("shipment"):null,voucher:params.get("voucher"),carrier:params.get("carrier")};}
 export async function loader({request}){
   const {admin,session:{shop}}=await authenticate.admin(request);
   const input=selection(new URL(request.url).searchParams);
@@ -29,7 +29,8 @@ export async function action({request}){
     const replaced=row.fulfillmentPlan.operation==="replace";
     const message=replaced?`Replacement completed. Previous voucher cancelled; ${row.carrier} voucher ${row.voucher} now replaces its tracking. Shopify fulfillment status was preserved.`:`New voucher ${row.voucher} created. Tracking added to Shopify; previous vouchers and fulfillment status were preserved.`;
     try{
-      const result=await dispatchVoucher(admin,shop,row,replaced?"replace":"choice");
+      const input={orderId:row.sourceOrderId,token:row.reference};
+      const result=replaced?await dispatchVoucher(admin,shop,row,"replace"):await dispatchNewShipment(admin,shop,input,{ok:true,shipmentId:row.id},await planShipment(admin,input));
       return {ok:true,message:message+" "+result.message,row};
     }catch(error){return {ok:true,message,row,warning:"Voucher saved but not queued: "+error.message+" Use the saved voucher in Daily Labels. Do not issue again."};}
   }catch(error){
@@ -55,7 +56,7 @@ export default function ShipmentOperation(){
       {result.row&&<p><TrackingNumber carrier={result.row.carrier} number={result.row.voucher}/> · <Link to="/app?view=daily">Open Daily Labels</Link></p>}
 
     </section>}
-    {data.error?<section role="alert"><h2>Review this shipment</h2><p>{data.error}</p><p>For delivered or returned shipments, use New voucher in Prepare orders.</p></section>:!result?.ok&&<section>
+    {data.error?<section role="alert"><h2>Review this shipment</h2><p>{data.error}</p><p>For delivered or returned shipments, use More actions → Voucher functions → New shipment.</p></section>:!result?.ok&&<section>
       <OrderIdentity row={order} shop={shop}/>
       <p>{replace?"Cancels the selected carrier voucher first, then creates a replacement and substitutes only that voucher’s tracking on the same Shopify fulfillment. If cancellation is refused, no new voucher is issued.":"Creates an additional shipment. Previous vouchers stay active and remain in the tracking history. The new tracking is added to the selected existing Shopify fulfillment."}</p>
       {prior&&<p>Selected voucher: <TrackingNumber carrier={prior.carrier} number={prior.voucher}/> · {prior.status}</p>}

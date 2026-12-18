@@ -3,22 +3,18 @@ import {cancelPackingShipment,WAIT} from "../services/packing-fulfillment.server
 import {cancelAcsLabel} from "../services/acs-cancellation.server";
 import {runAcsTrackingSync} from "../services/acs-tracking-sync.server";
 import {printAcsPickupList,getAcsPickupLists, extractPickupLists, issueAcsPickupList, extractIssuePickupListResult, makeAcsPickupListPdfUrl} from "../services/acs.server";
-import { orderCod } from "../services/order-cod";
-import {batchPickupDate} from "../services/batch-pickup-date";
-import {fulfillmentScopes, matchesFulfillmentScope, fulfillmentLabel, isPosOrder, isStorePickup, orderIdentity, matchesOrderSearch} from "../services/order-display";
-import {withOrderContacts, matchingShopifyOrders, shipmentSearchWhere, enrichShipmentOrders, shopifyOrderSearchFilter} from "../services/shopify-order-details.server";
+import {matchingShopifyOrders, shipmentSearchWhere, enrichShipmentOrders} from "../services/shopify-order-details.server";
 import {acsShipmentDate,newestShipmentsFirst} from "../services/shipment-date";
 import {shipmentStatus,trackingStatusFilters,matchesTrackingStatus,trackingStatusWhere} from "../services/shipment-status";
 import {OrderIdentity} from "../components/OrderIdentity";
-import {OrderSelection, SelectAllOrders, StorePickupNotice} from "../components/OrderSelection";
+import {OrderSelection, SelectAllOrders} from "../components/OrderSelection";
 import {TrackingNumber} from "../components/TrackingNumber";
 import {TrackingStatusChips} from "../components/TrackingStatusChips";
 import {finalizeGenikiDay} from "../services/geniki-handover.server";
 import {DailyVoucherActions,CustomerReturnLink} from "../components/VoucherActions";
 import {DailyHandover} from "../components/DailyHandover";
-import {packingPdf, renderPdf} from "../services/packing-slips.server";
+import {renderPdf} from "../services/packing-slips.server";
 import {PrintDocuments} from "../components/PrintDocuments";
-import { useEffect, useRef, useState } from "react";
 import {
   Form,
   Link,
@@ -31,10 +27,8 @@ import { syncGenikiFulfillment } from "../services/geniki-operations.server";
 import {dispatchVoucher} from "../services/packing-rework.server";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
-import { adminGraphql, parseCodAmountOverride } from "../services/acs-create-label.server";
 import {
   defaults,
-  issue,
   rulesFor,
 } from "../services/courier-workspace.server";
 import { genikiLive, genikiSandbox, isCourierTestShop, readGenikiTracking } from "../services/geniki.server";
@@ -46,7 +40,6 @@ import "../styles/courier.css";
 
 const countries = { GR: "Greece", CY: "Cyprus", BG: "Bulgaria" };
 const views = {
-  orders: "Prepare orders",
   daily: "Daily labels",
   tracking: "Tracking",
   rules: "Courier rules",
@@ -80,14 +73,12 @@ export async function loader({ request }) {
     session: { shop },
   } = await authenticate.admin(request);
   const p = new URL(request.url).searchParams;
-  const view = Object.hasOwn(views, p.get("view")) ? p.get("view") : "orders";
+  const view = Object.hasOwn(views, p.get("view")) ? p.get("view") : "daily";
   const rules = await rulesFor(shop);
   const country = p.get("country") || "",
     carrier = p.get("carrier") || "",
     date = p.get("date") || athensDay(new Date());
-  let orders = [],
-    rows = [];
-  const employees = view === "orders" ? await db.employee.findMany({where:{shop},select:{id:true,name:true},orderBy:{name:"asc"}}) : [];
+  let rows=[];
   let dailyTotals={ACS:0,Geniki:0};
   let pickupLists=[],pickupWarning="";
   const genikiHandovers=view==="daily"?await db.genikiDailyHandover.findMany({where:{shop,environment:isCourierTestShop(shop)?"test":"live"},orderBy:{date:"desc"},take:366}):[];
@@ -95,48 +86,6 @@ export async function loader({ request }) {
   const query=String(p.get("q")||"").trim().slice(0,200);
   const statusFilter=view==="tracking" && Object.hasOwn(trackingStatusFilters,p.get("status")) ? p.get("status") : "";
   let contactAccessLimited=false;
-  let next = null;
-  if (view === "orders") {
-    const scopes = fulfillmentScopes;
-    const scope=Object.hasOwn(scopes,p.get("scope"))?p.get("scope"):"unfulfilled";
-    const limit=Number(p.get("limit"));
-    let response;
-    try {
-      const filter=["-source_name:pos",scope!=="all"?"-status:cancelled":"",scopes[scope],shopifyOrderSearchFilter(query)].filter(Boolean).join(" ");
-      const target=[50,100,150,200].includes(limit)?limit:50, collected=[];
-      let cursor=p.get("after"),pageInfo={hasNextPage:false};
-      const queryFor=fields=>`query($after:String,$filter:String,$limit:Int!){orders(first:$limit,after:$after,sortKey:CREATED_AT,reverse:true,query:$filter){pageInfo{endCursor hasNextPage} nodes{id name sourceName shippingLine{deliveryCategory} fulfillmentOrders(first:10){nodes{deliveryMethod{methodType}}} acsVoucher:metafield(namespace:"acs",key:"voucher_number"){value} acsPieces:metafield(namespace:"acs",key:"pieces"){value} acsPickup:metafield(namespace:"acs",key:"pickup_date"){value} displayFulfillmentStatus test tags paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} ${fields} cancelledAt}}}`;
-      // Delivery methods add nested query cost; keep each request below Shopify's limit.
-      for(let page=0;page<16 && collected.length<target;page++){
-        const batch=await withOrderContacts(admin,queryFor,{after:cursor,filter,limit:Math.min(25,target-collected.length)});
-        contactAccessLimited ||= batch.contactAccessLimited;
-        collected.push(...batch.data.orders.nodes.filter(order=>matchesFulfillmentScope(order,scope)));
-        pageInfo=batch.data.orders.pageInfo;
-        if(!pageInfo.hasNextPage || pageInfo.endCursor===cursor)break;
-        cursor=pageInfo.endCursor;
-      }
-      response={data:{orders:{nodes:collected,pageInfo}}};
-    } catch (error) {
-      if (!/not approved to access the Order object|protected customer data/i.test(error.message)) throw error;
-      return { station:await db.packingRework.findMany({where:{shop},orderBy:{updatedAt:"desc"},take:50,select:{id:true,orderName:true,workflow:true,status:true,printError:true,voucher:true}}),view, rules, orders, rows, country, carrier, date, employees, next, shop,
-        accessNotice: "Shopify has restricted order access. In the Dev Dashboard, open this app’s Settings → Access requests → Protected customer data. Enable access, save, and reload this page." };
-    }
-    const { data } = response;
-    orders = data.orders.nodes.map(order=>({...order,...orderIdentity(order)}))
-      .filter(order=>matchesFulfillmentScope(order,scope) && matchesOrderSearch(order,query));
-    const reservations=await db.packingStationPending.findMany({where:{shop,orderId:{in:orders.map(o=>o.id)}},select:{orderId:true,employeeId:true}});
-    const reservedBy=new Map(reservations.map(r=>[r.orderId,employees.find(e=>e.id===r.employeeId)?.name||"Employee"]));
-    orders=orders.map(o=>({...o,packingAssignedTo:reservedBy.get(o.id)||null}));
-    if(scope==="unfulfilled")orders=orders.filter(o=>!o.packingAssignedTo);
-    const orderIds=orders.map(o=>o.id);
-    const existing=await db.courierShipment.findMany({where:{shop,OR:[{orderId:{in:orderIds}},{sourceOrderId:{in:orderIds}}],voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"},select:{id:true,orderId:true,sourceOrderId:true,carrier:true,weight:true,pieces:true,preparedBy:true,codAmount:true,voucher:true,returnSerial:true,status:true}});
-    for(const order of orders){
-      order.shipment=existing.find(row=>(row.sourceOrderId||row.orderId)===order.id);
-      order.label=order.shipment?.carrier==="Geniki"?order.shipment:null;
-      order.environment=(order.test || isCourierTestShop(shop)) ? "test" : "live";
-    }
-    if (data.orders.pageInfo.hasNextPage) next = data.orders.pageInfo.endCursor;
-  }
   if (view === "daily" || view === "tracking") {
     const search=view==="tracking" ? await matchingShopifyOrders(admin,query) : {orders:[]};
     contactAccessLimited ||= search.contactAccessLimited;
@@ -221,13 +170,7 @@ export async function loader({ request }) {
     if(country) rows=rows.filter(r=>r.country===country);
     if(view==="tracking") rows=rows.slice(0,250);
   }
-  return { station:await db.packingRework.findMany({where:{shop},orderBy:{updatedAt:"desc"},take:50,select:{id:true,orderName:true,workflow:true,status:true,printError:true,voucher:true}}),view, rules, orders, rows, country, carrier, date, employees, next, pickupLists,pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter,genikiHandovers };
-}
-
-async function labelErrorTag(admin,id,carrier,add){
-  const mutation=add?"tagsAdd":"tagsRemove";
-  const {data}=await adminGraphql(admin,`mutation($id:ID!,$tags:[String!]!){${mutation}(id:$id,tags:$tags){userErrors{message}}}`,{id,tags:[carrier.toUpperCase()+"_LABEL_ERROR"]});
-  if(data[mutation].userErrors.length)throw new Error(data[mutation].userErrors.map(e=>e.message).join(", "));
+  return { station:await db.packingRework.findMany({where:{shop},orderBy:{updatedAt:"desc"},take:50,select:{id:true,orderName:true,workflow:true,status:true,printError:true,voucher:true}}),view, rules, rows, country, carrier, date, pickupLists,pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter,genikiHandovers };
 }
 
 export async function action({ request }) {
@@ -307,64 +250,12 @@ export async function action({ request }) {
       try{
         if(row.manualId)throw new Error("Manual shipment has no Shopify order. Use the manual shipment screen.");
         const saved=row.id?.startsWith("legacy:")?{...row,id:"legacy:"+row.voucher}:row;
-        const result=await dispatchVoucher(admin,shop,saved,workflow||row.stationFlow);
+        const result=await dispatchVoucher(admin,shop,saved,workflow);
         messages.push(row.orderName+" · "+result.message);
       }catch(error){messages.push(row.orderName+" · "+row.voucher+" · Not queued: "+error.message+" Check Daily Labels before retrying. Do not issue again.");}
     }
   }
-  if(intent==="packing") {
-    try{return {...await packingPdf(admin,ids),messages}}catch(error){return {messages:[error.message]}}
-  }
-  if (intent === "issue" || intent==="both") {
-    const employee=await db.employee.findFirst({where:{shop,id:String(f.get("employee")||"")},select:{name:true}});
-    const {data:selection}=await adminGraphql(admin,`query($ids:[ID!]!){nodes(ids:$ids){... on Order{id name sourceName test displayFulfillmentStatus acs:metafield(namespace:"acs",key:"voucher_number"){value}}}}`,{ids});
-    const selected=new Map(selection.nodes.filter(Boolean).map(order=>[order.id,order]));
-    if (!employee && ids.some(id=>selected.get(id)?.displayFulfillmentStatus!=="FULFILLED")) return {fieldErrors:{employee:"Select the employee in Prepared by before preparing new shipments."},messages:[]};
-    let packingDocuments={};
-    if(intent==="both"){try{packingDocuments=await packingPdf(admin,ids)}catch(error){return {messages:["Packing slips: "+error.message]}}}
-    const issued=[];
-    const issuedRows=[];
-    for (const id of ids) {
-      try {
-        const order=selected.get(id);
-        if(isPosOrder(order))throw new Error("Point of Sale orders are excluded from courier preparation.");
-        if(order?.displayFulfillmentStatus==="FULFILLED"){
-          const environment=order.test||isCourierTestShop(shop)?"test":"live";
-          let label=await db.courierShipment.findFirst({where:{shop,environment,OR:[{orderId:id},{sourceOrderId:id}],voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"}});
-          if(order.acs?.value && !label)label={carrier:"ACS",orderName:order.name,voucher:order.acs.value};
-          if(!label || (label.carrier==="ACS" && environment==="test")){messages.push(order.name+" · No printable label available in this environment.");continue}
-          issuedRows.push({...label,orderId:label.orderId||id,stationFlow:"reprint"});messages.push(order.name+" · Reprint existing voucher "+label.voucher);continue;
-        }
-        const carrier=f.get("carrier-"+id);
-        const pieces=Number(f.get("pieces-"+id));
-        const weight=Number(f.get("weight-"+id)||1);
-        if(!Number.isInteger(pieces)||pieces<1||pieces>5)throw new Error("Choose between 1 and 5 parcels.");
-        if(!Number.isFinite(weight)||weight<=0)throw new Error("Enter a positive shipment weight.");
-        const mode=f.get("cod-"+id);
-        if (mode==="yes" && !String(f.get("amount-"+id)||"").trim()) throw new Error("Enter the COD amount to collect.");
-        const startedAt=Date.now();
-        const r = await issue(admin, shop, id, carrier, weight, {
-          employeeName:employee.name,pieces,pickupDate:batchPickupDate(f,id,athensDay(new Date())),
-          codOverride:mode==="yes"?true:mode==="no"?false:null,
-          codAmount:mode==="yes"?parseCodAmountOverride(f.get("amount-"+id)):null,
-        });
-        issued.push(r.id);issuedRows.push({...r,stationFlow:r.createdAt&&new Date(r.createdAt).getTime()>=startedAt?"create":"reprint"});
-        try{await labelErrorTag(admin,id,carrier,false)}catch(err){messages.push(r.orderName+" · Error tag cleanup: "+err.message)}
-        if (r.preparedBy) {
-          try {
-            const {data}=await adminGraphql(admin,`mutation($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message}}}`,{id,tags:[r.preparedBy]});
-            if(data.tagsAdd.userErrors.length)throw new Error(data.tagsAdd.userErrors[0].message);
-          }catch(e){messages.push(r.orderName+" · Voucher issued; employee tag pending: "+e.message)}
-        }
-        messages.push(r.orderName + " · " + r.carrier + " · " + r.voucher);
-      } catch (e) {
-        const courier=f.get("carrier-"+id);const name=String(f.get("name-"+id)||id.split("/").pop());
-        messages.push(name+" · "+(courier||"Courier")+" · "+e.message);
-        if(["ACS","Geniki"].includes(courier))try{await labelErrorTag(admin,id,courier,true)}catch(err){messages.push(name+" · Could not apply error tag: "+err.message)}
-      }
-    }
-    await send(issuedRows);return { messages, issued, ...packingDocuments };
-  }
+  if(["issue","both","packing"].includes(intent))return {messages:["Prepare orders on the packing tablet."]};
   const rows = await db.courierShipment.findMany({
     where: { shop, id: { in: ids } },
   });
@@ -437,54 +328,16 @@ export async function action({ request }) {
   return { messages };
 }
 
-function OrderCollection({order}) {
-  const cod=orderCod(order);
-  const [edited,setEdited]=useState(null);
-  const enabled=edited?.enabled ?? cod.enabled;
-  const amount=edited?.amount ?? (Number.isFinite(cod.amount)?cod.amount.toFixed(2):"");
-  return <div className="order-collection">
-    <label><input type="checkbox" checked={enabled} onChange={e=>setEdited({enabled:e.target.checked,amount})}/> COD</label>
-    {cod.identified && <small>{enabled?"COD · "+cod.source:"COD order · no balance due"}</small>}
-    <input type="hidden" name={"cod-"+order.id} value={edited===null?"auto":enabled?"yes":"no"}/>
-    {enabled && <label>Collect (€) <input type="number" min=".01" step=".01" name={"amount-"+order.id} value={amount}
-      onChange={e=>setEdited({enabled:true,amount:e.target.value})}/></label>}
-  </div>;
-}
-
-function CountryBadge({code}){
+function CountryBadge({code=""}){
   const flag={GR:"🇬🇷",CY:"🇨🇾",BG:"🇧🇬"}[code];
   return <span className="country-chip" data-code={code}>{flag && <span aria-hidden="true">{flag}</span>}{countries[code]||code||"—"}</span>;
 }
 export default function Workspace() {
-  const { station=[],view, rules, orders, rows, country, carrier, date, next, employees, accessNotice, pickupLists=[],pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter="",genikiHandovers=[] } =
+  const { station=[],view, rules, rows, country, carrier, date, pickupLists=[],pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter="",genikiHandovers=[] } =
       useLoaderData(),
     result = useActionData(),
     busy = useNavigation().state !== "idle";
-  const [p] = useSearchParams(),
-    [choices, setChoices] = useState({});
-  const [employeeWarning,setEmployeeWarning]=useState("");
-  const [pickupDate,setPickupDate]=useState(date);
-  const [pickupOverrides,setPickupOverrides]=useState({});
-  const employeeAlert=useRef(null);
-  useEffect(()=>{
-    setEmployeeWarning(result?.fieldErrors?.employee || "");
-  },[result]);
-  useEffect(()=>{
-    if(employeeWarning){
-      employeeAlert.current?.scrollIntoView({block:"center",behavior:"smooth"});
-      employeeAlert.current?.focus({preventScroll:true});
-    }
-  },[employeeWarning]);
-  function validatePreparation(event){
-    const form=event.currentTarget;
-    const intent=event.nativeEvent.submitter?.value;
-    const selected=[...form.querySelectorAll('input[name="selected"]:checked')];
-    const needsEmployee=(["both","issue"].includes(intent) && selected.some(input=>input.dataset.fulfilled!=="true"));
-    if(needsEmployee && !form.elements.namedItem("employee")?.value){
-      event.preventDefault();
-      setEmployeeWarning("Select the employee in Prepared by before preparing new shipments.");
-    }
-  }
+  const [p]=useSearchParams();
   const href = (change) => {
     const params = new URLSearchParams(p);
     for (const [k, v] of Object.entries(change))
@@ -517,7 +370,7 @@ export default function Workspace() {
         </nav>
       </header>
       <section>
-        {accessNotice && <p role="alert">{accessNotice}</p>}
+
         {contactAccessLimited && <p className="contact-access-notice" role="status">Some customer contact details are restricted by Shopify. Approve the required customer data fields in the app’s access settings to display and search email addresses.</p>}
         <h2>
           {view === "daily" && carrier === "Geniki"
@@ -564,17 +417,15 @@ export default function Workspace() {
           </Form>
         )}
         {view==="tracking" && <><TrackingStatusChips selected={statusFilter} disabled={busy}/><p className="result-count">{rows.length} shipments · latest 250 matching results{p.get("q")?" · search across saved shipment history":""}</p></>}
-        {view==="orders" && <Form method="get" key={"order-filter"+p.toString()} className="controls">{[...p].filter(([k])=>!["scope","limit","q","after"].includes(k)).map(([k,v])=><input type="hidden" key={k} name={k} value={v}/>)}<input type="hidden" name="scope" value={p.get("scope")||"unfulfilled"}/><nav aria-label="Fulfillment status">{[["all","All"],["unfulfilled","Unfulfilled"],["fulfilled","Fulfilled"],["on_hold","On Hold"]].map(([value,label])=><Link key={value} aria-current={(p.get("scope")||"unfulfilled")===value?"page":undefined} to={href({scope:value,after:null})}>{label}</Link>)}</nav><label>Orders per page <select name="limit" defaultValue={p.get("limit")||"50"}>{[50,100,150,200].map(n=><option key={n}>{n}</option>)}</select></label><label>Search Shopify orders <input name="q" defaultValue={p.get("q")||""} placeholder="Customer name, order number or email"/></label><button>Apply</button></Form>}
-        {view==="orders" && <p className="result-count">Search runs across Shopify order history within the selected status, before the 50–200 result limit. Choose All to include fulfilled orders. Point of Sale orders are excluded.</p>}
         {view==="daily" && <DailyHandover key={date+carrier} {...{date,carrier,sandbox,dailyTotals,pickupLists,pickupWarning,genikiHandovers}}/>}
-        {["orders","daily"].includes(view)&&station.length>0&&<details style={{margin:"12px 0"}}>
+        {view==="daily"&&station.length>0&&<details style={{margin:"12px 0"}}>
           <summary>Packing Station · 50 most recent requests · {station.filter(t=>t.printError).length} errors</summary>
           <table><thead><tr><th>Order</th><th>Voucher</th><th>Task</th><th>Status</th></tr></thead><tbody>
           {station.map(t=><tr key={t.id}><td>{t.orderName}</td><td>{t.voucher}</td><td>{({choice:"New shipment",repack:"Repack",review:"Check cancellation",reprint:"Reprint",replace:"Replacement",return:"Return coupon",create:"Label"})[t.workflow]}</td><td>{t.printError?"Error":({queued:"Pending",cancelling:"Cancelling",packing:"In progress",label:"In progress",completed:"Completed",cancelled:"Cancelled"})[t.status]}</td></tr>)}
           </tbody></table><small>Refresh for updates. Print-only jobs complete when Bluetooth transfer finishes.</small>
         </details>}
         {result && <PrintDocuments result={result}/>}
-        <Form method="post" key={view + p.toString()} onSubmit={validatePreparation}>
+        <Form method="post" key={view + p.toString()}>
           <fieldset disabled={busy}><input type="hidden" name="dailyDate" value={date}/>
             {view === "rules" ? (
               <>
@@ -598,20 +449,7 @@ export default function Workspace() {
             ) : (
               <>
                 <div className="controls">
-                  {view === "orders" ? (
-                    <>
-                      {employeeWarning && <div className="preparation-warning" role="alert" tabIndex={-1} ref={employeeAlert}><strong>Choose an employee to continue</strong><span>{employeeWarning}</span></div>}
-                      <label>Prepared by <select name="employee" defaultValue="" aria-invalid={Boolean(employeeWarning)} onChange={()=>setEmployeeWarning("")}><option value="">Select employee</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-                      <details className="pickup-date-toggle">
-                        <summary>Change pickup date{pickupDate!==date && pickupDate && <span> · {pickupDate}</span>}</summary>
-                        <div className="pickup-date-panel">
-                          <label>Batch pickup date <input type="date" name="batchPickupDate" min={date} value={pickupDate} required onInvalid={e=>{e.currentTarget.closest("details").open=true;}} onChange={e=>setPickupDate(e.target.value)}/></label>
-                          <small>Defaults to today (Greece time). Applies to new ACS + Geniki vouchers. Individual dates below take priority.</small>
-                        </div>
-                      </details>
-                      <button name="intent" value="both">Print slips + send labels to Packing Station</button><button name="intent" value="packing" formNoValidate>Print packing slips only</button><button name="intent" value="issue">Send to Packing Station</button>
-                    </>
-                  ) : view === "daily" ? (
+                  {view === "daily" ? (
                     <button name="intent" value="print">
                       Send to Packing Station
                     </button>
@@ -631,94 +469,39 @@ export default function Workspace() {
                         <th>Order</th>
                         <th>Country</th>
                         <th>Courier</th>
-                        {view==="orders"?<th>Shipment options</th>:<th>Prepared by · Parcels</th>}
-                        {view !== "orders" && (
-                          <>
+                        <th>Prepared by · Parcels</th>
                             <th>Voucher</th>
                             <th>Status</th>
-                          </>
-                        )}
                       </tr>
                     </thead>
                     <tbody>
-                      {(view === "orders" ? orders : rows).map((r) => (
-                        <tr key={r.id} className={view==="orders" && isStorePickup(r)?"store-pickup-row":undefined}>
+                      {rows.map((r) => (
+                        <tr key={r.id}>
                           <td>
                             <OrderSelection row={r} view={view} sandbox={sandbox}/>
                           </td>
                           <td>
                             <OrderIdentity row={r} shop={shop}/>
-                            {view==="orders" && isStorePickup(r) && <StorePickupNotice/>}{view==="orders"&&r.packingAssignedTo&&<div className="existing-voucher">Assigned to {r.packingAssignedTo} · Packing Station</div>}
-                            <input type="hidden" name={"name-"+r.id} value={r.name||r.orderName}/>
-                            {view==="orders" && <div className="order-tags"><span className="fulfillment-chip" data-status={r.cancelledAt?"CANCELLED":r.displayFulfillmentStatus}>{fulfillmentLabel(r)}</span>{r.tags.map(tag=><span key={tag} className="order-tag" data-tone={/error|return/i.test(tag)?"red":/cod/i.test(tag)?"gold":/pre.?order/i.test(tag)?"blue":"purple"}>{tag}</span>)}</div>}
-                            {view!=="orders" && <small>{r.addressPreview || "—"}</small>}
-                            {r.label && <div className="existing-voucher">Existing voucher <TrackingNumber carrier="Geniki" number={r.label.voucher}/> · <Link to={"/app/geniki-operations?"+new URLSearchParams({...Object.fromEntries(p),shipment:r.label.id})}>Manage voucher</Link></div>}
+                            <small>{r.addressPreview || "—"}</small>
                             {(r.test || r.environment === "test") && " · Test"}
                           </td>
                           <td>
                             <CountryBadge code={r.country || r.shippingAddress?.countryCodeV2}/>
                           </td>
                           <td>
-                            {view === "orders" && r.displayFulfillmentStatus==="FULFILLED" ? (r.shipment?.carrier || (r.acsVoucher?.value?"ACS":"—")) : view === "orders" ? (
-                              <select
-                                aria-label={"Courier for " + r.name}
-                                name={"carrier-" + r.id}
-                                value={
-                                  choices[r.id] ||
-                                  rules[r.shippingAddress?.countryCodeV2] ||
-                                  ""
-                                }
-                                onChange={(e) =>
-                                  setChoices({
-                                    ...choices,
-                                    [r.id]: e.target.value,
-                                  })
-                                }
-                              >
-                                <option value="">Choose courier</option>
-                                <option>ACS</option>
-                                <option>Geniki</option>
-                              </select>
-                            ) : (
-                              r.carrier
-                            )}
-                          </td>
-                          {view==="orders" && r.displayFulfillmentStatus==="FULFILLED"?<td>
-                              <div>Voucher <TrackingNumber carrier={r.shipment?.carrier || (r.acsVoucher?.value?"ACS":"")} number={r.shipment?.voucher || r.acsVoucher?.value}/></div>
-                              <div>Parcels {r.shipment?.pieces ?? r.acsPieces?.value ?? "—"} · COD {r.shipment?.codAmount==null?"—":r.shipment.codAmount.toFixed(2)+" €"}</div>
-                              {r.shipment?.weight!=null && <div>Weight {r.shipment.weight} kg</div>}
-                              {r.acsPickup?.value && <div>Pickup {r.acsPickup.value}</div>}
-                              {r.shipment?.preparedBy && <div>Prepared by {r.shipment.preparedBy}</div>}
-                              <Link className="voucher-action new-voucher-button" to={"/app/shipment-operation?"+new URLSearchParams({...Object.fromEntries([...p].filter(([key])=>["host","shop","embedded"].includes(key))),mode:"new",order:r.id,carrier:r.shipment?.carrier||(r.acsVoucher?.value?"ACS":rules[r.shippingAddress?.countryCodeV2]||"ACS")})}>New voucher</Link>
-                              <small className="action-explanation">Adds a tracking number · keeps previous vouchers</small>
-                              <CustomerReturnLink row={r.label} params={p}/>
-                            </td>:view==="orders"?<td><div className="parcel-controls">
-                            <label>Parcels <select name={"pieces-"+r.id} defaultValue="1">{[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}</select></label>
-                            {(choices[r.id]||rules[r.shippingAddress?.countryCodeV2])==="Geniki" && <label>Total kg <input type="number" name={"weight-"+r.id} step=".01" min=".01" defaultValue="1"/></label>}
-                            <label>Pickup <input type="date" min={date} value={pickupOverrides[r.id] ?? pickupDate} onChange={e=>setPickupOverrides({...pickupOverrides,[r.id]:e.target.value})}/></label>
-                            <input type="hidden" name={"pickup-"+r.id} value={pickupOverrides[r.id] || ""}/>
-                            {pickupOverrides[r.id] && <button type="button" onClick={()=>setPickupOverrides({...pickupOverrides,[r.id]:undefined})}>Use batch date</button>}
-                            {r.shippingAddress?.countryCodeV2==="GR" && <OrderCollection order={r}/>}
-                            </div></td>:<td>{r.preparedBy||"—"} · {r.pieces||r.labels?.length||"—"}</td>}
-                          {view !== "orders" && (
-                            <>
+                            {r.carrier}</td><td>{r.preparedBy||"—"} · {r.pieces||r.labels?.length||"—"}</td>
                               <td><TrackingNumber carrier={r.carrier} number={r.voucher}/>{r.carrier==="Geniki" && r.voucher && <Link className="manage-voucher-link" to={"/app/geniki-operations?"+new URLSearchParams({...Object.fromEntries(p),shipment:r.id})}>Manage voucher</Link>}
                                 {view==="daily"&&<DailyVoucherActions row={r} params={p} sandbox={sandbox}/>}
                                 {view==="tracking"&&<CustomerReturnLink row={r} params={p}/>}
                               </td>
                               <td><span className="shipment-state" data-tone={shipmentStatus(r).tone}>{shipmentStatus(r).label}</span></td>
-                            </>
-                          )}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                {!(view === "orders" ? orders : rows).length && (
+                {!rows.length && (
                   <p>No shipments match this view.</p>
-                )}
-                {view === "orders" && next && (
-                  <Link to={href({ after: next })}>Next orders →</Link>
                 )}
               </>
             )}

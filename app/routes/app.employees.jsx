@@ -117,7 +117,7 @@ export default function EmployeesPage(){
     <h1>Employees and tablets</h1>
     {result?.error&&<p role="alert" className="admin-error">{result.error}</p>}
     {result?.success&&<p role="status" className="admin-success">{result.success}</p>}
-    <section><h2>Add employee</h2><p>Manage the employees who prepare orders in admin and Packing Station. The selected employee is recorded on processed shipments.</p>
+    <section><h2>Add employee</h2><p>Manage the employees who prepare orders at the Packing Station. The selected employee is recorded on processed shipments.</p>
       <Form method="post" className="admin-form-row"><input type="hidden" name="intent" value="add"/>
         <label>Employee name<input name="name" required maxLength={100} placeholder="e.g. Simone" autoComplete="off"/></label><button disabled={busy}>Add employee</button>
       </Form>

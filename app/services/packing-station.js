@@ -6,11 +6,11 @@ export function scanCode(value) {
 export function remainingLines(order,{pickup=false}={}) {
   if (!order || order.cancelledAt || order.sourceName === "pos") throw new Error("Order is not eligible.");
   const groups = order.fulfillmentOrders;
-  if (groups.pageInfo.hasNextPage) throw new Error("Too many fulfillment groups. Use Prepare Orders.");
+  if (groups.pageInfo.hasNextPage) throw new Error("Too many fulfillment groups. Use Daily Labels.");
   const active = groups.nodes.filter(g => g.lineItems.nodes.some(i => i.remainingQuantity > 0) || g.lineItems.pageInfo.hasNextPage);
   if (!active.length || active.some(g => !["OPEN","IN_PROGRESS"].includes(g.status) || (pickup ? g.deliveryMethod?.methodType !== "PICK_UP" : g.deliveryMethod?.methodType === "PICK_UP") || g.lineItems.pageInfo.hasNextPage))
-    throw new Error("Review fulfillment status and delivery method in Prepare Orders.");
-  if (new Set(active.map(g => g.assignedLocation?.location?.id)).size !== 1) throw new Error("Multiple fulfillment locations. Use Prepare Orders.");
+    throw new Error("Review fulfillment status and delivery method in Daily Labels.");
+  if (new Set(active.map(g => g.assignedLocation?.location?.id)).size !== 1) throw new Error("Multiple fulfillment locations. Use Daily Labels.");
   const byVariant = new Map();
   for (const group of active) for (const item of group.lineItems.nodes) {
     if (item.remainingQuantity <= 0) continue;

@@ -14,7 +14,7 @@ const mocks={
  'admin-courier-print.server':`export const savedVoucherPdf=async(admin,shop,selection)=>{globalThis.__rework.reads.push(selection);if(globalThis.__rework.pdfError)throw Error('Carrier PDF unavailable');return Buffer.from('%PDF-test');};`,
 };
 await build({stdin:{contents:"export * from './app/services/packing-rework.server.js';export * from './app/services/rework-cancel.server.js';",resolveDir:process.cwd()},outfile:join(dir,'service.mjs'),bundle:true,format:'esm',platform:'node',plugins:[{name:'rework-boundaries',setup(b){b.onResolve({filter:/\/(acs-cancellation\.server|geniki\.server|db\.server|admin-courier\.server|acs-create-label\.server|admin-courier-print\.server)$/},a=>({path:a.path.split('/').pop(),namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path]}));}}]});
-const {cancelRework,queueRework,reworkAction,reworkPreview}=await import('file://'+join(dir,'service.mjs'));
+const {dispatchNewShipment,planShipment,cancelRework,queueRework,reworkAction,reworkPreview}=await import('file://'+join(dir,'service.mjs'));
 const orderId='gid://shopify/Order/123',shipmentId='saved',token='12345678-1234-1234-1234-123456789abc';
 function fixture(){
  const s={order:{id:orderId,name:'#WB-123',sourceName:'web',note:'Original instructions'},shipments:[{id:shipmentId,voucher:'VOUCHER',carrier:'ACS',status:'Issued',labels:['VOUCHER']}],products:[{id:'line1',title:'Perfume',quantity:2,variantTitle:'20 ml',variant:{id:'variant1',product:{productType:'EAU DE PARFUM'},barcodes:{nodes:[{value:'0001'}]}}},{id:'line2',title:'Other perfume',quantity:1,variantTitle:'50 ml',variant:{id:'variant2',product:{productType:'EAU DE PARFUM'},barcodes:{nodes:[{value:'0002'}]}}}],tasks:[],pending:[],audits:[],reads:[],clock:0};
@@ -136,4 +136,24 @@ test('uncertain response blocks automatic retry and printing but allows removing
  assert.equal((await cancel('voucher')).review,true);
  await assert.rejects(cancel('voucher'));await assert.rejects(reworkAction({},identity,form('reworkPrint',t,{packed:'yes'})));
  await cancel('task');assert.equal(s.calls.length,1);assert.equal(s.pending.length,0);
+});
+test('new shipment rejects existing IDs, missing results and mismatched references; only issued shipment queues once',async()=>{
+ const s=fixture(),request=input(),plan=await planShipment({},request);
+ const send=result=>dispatchNewShipment({},'shop',request,result,plan);
+ await assert.rejects(send({ok:false,shipmentId}));
+ await assert.rejects(send({ok:true}));
+ await assert.rejects(send({ok:true,shipmentId}));
+ const row={...s.shipments[0],sourceOrderId:orderId,orderId:'new:'+token,id:'just-issued',voucher:'NEW',reference:'wrong'};
+ s.shipments.push(row);const result={ok:true,shipmentId:row.id};
+ await assert.rejects(send(result));assert.equal(s.tasks.length,0);
+ row.reference=token;await send(result);await send(result);
+ assert.equal(s.tasks.length,1);assert.equal(s.tasks[0].voucher,'NEW');assert.equal(s.tasks[0].workflow,'choice');
+});
+test('custom quantities are checked before issuance and force repacking',async()=>{
+ const s=fixture(),request=input({packing:{same:false,items:[]}});
+ await assert.rejects(planShipment({},request));request.packing.items=[{id:'variant1',quantity:1}];
+ const plan=await planShipment({},request);
+ Object.assign(s.shipments[0],{sourceOrderId:orderId,orderId:'new:'+token,reference:token});
+ await dispatchNewShipment({},'shop',request,{ok:true,shipmentId},plan);
+ assert.equal(s.tasks[0].workflow,'repack');assert.equal(s.tasks[0].items.length,1);
 });

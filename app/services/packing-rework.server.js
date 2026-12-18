@@ -33,6 +33,46 @@ export async function reworkPreview(admin,shop,selection){
   }
   return {orders:result};
 }
+async function validateItems(admin,input,available,printOnly){
+  if(!printOnly&&input.same===true){
+    const signature=items=>JSON.stringify(items.map(i=>[i.id,Number(i.quantity)]).sort((a,b)=>a[0].localeCompare(b[0])));
+    if(!Array.isArray(input.items)||signature(input.items)!==signature(available))throw new Error('Order products changed. Reload the packing request before sending.');
+  }
+  const requested=input.same===true?available:input.items;
+  if(!Array.isArray(requested)||(!printOnly&&!requested.length)||requested.length>100)throw new Error('Choose products to prepare.');
+  if(input.same!==true){
+    const extra=[...new Set(requested.filter(i=>!available.some(line=>line.id===i.id)).map(i=>i.id))];
+    if(extra.some(id=>!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(id)))throw new Error('Choose a product from the Shopify catalog.');
+    for(let i=0;i<extra.length;i+=25){
+      const {data}=await adminGraphql(admin,`query ReworkVariants($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{${catalogFields}}}}`,{ids:extra.slice(i,i+25)});
+      if(data.nodes.some(node=>!node))throw new Error('A selected product is no longer available.');
+      available.push(...data.nodes.map(catalogItem));
+    }
+  }
+  const seen=new Set(),items=[];
+  for(const chosen of requested){
+    const source=available.find(line=>line.id===chosen.id),quantity=Number(chosen.quantity);
+    if(!source||seen.has(chosen.id)||!Number.isInteger(quantity)||quantity<1||quantity>100)throw new Error('Review products and quantities.');
+    seen.add(chosen.id);items.push({...source,quantity});
+  }
+  if(items.reduce((n,line)=>n+line.quantity,0)>100)throw new Error('Maximum 100 units per packing request.');
+  const instruction=String(input.note||'').trim();if(instruction.length>2000)throw new Error('Packing note must be at most 2000 characters.');
+  return {items,instruction};
+}
+
+export async function planShipment(admin,input){
+  orderIds([input.orderId]);
+  const available=await products(admin,input.orderId);
+  const same=input.packing?.same!==false;
+  const {items,instruction}=await validateItems(admin,{same,items:input.packing?.items??(same?available:[]),note:input.packing?.note},available,false);
+  return {same,items,note:instruction};
+}
+
+export async function dispatchNewShipment(admin,shop,input,result,plan){
+  if(!result.ok||!result.shipmentId)throw Error('No new voucher was issued.');
+  return queueRework(admin,shop,{...plan,orderId:input.orderId,shipmentId:result.shipmentId,token:input.token,confirm:true,newOnly:true});
+}
+
 export async function dispatchVoucher(admin,shop,row,workflow,orderId=row.sourceOrderId||row.orderId){
   const shipmentId=row.id||'legacy:'+row.voucher;
   const items=workflow==='choice'?await products(admin,orderId):[];
@@ -60,29 +100,8 @@ export async function queueRework(admin,shop,input){
   const shipment=shipments.find(s=>s.id===input.shipmentId);
   if(order.cancelledAt||isPosOrder(order)||!live(shipment))throw new Error('The selected voucher is no longer active.');
   if(workflow==='return'&&!shipment.returnSerial)throw new Error('Return coupon unavailable.');
-  if(!printOnly&&input.same===true){
-    const signature=items=>JSON.stringify(items.map(i=>[i.id,Number(i.quantity)]).sort((a,b)=>a[0].localeCompare(b[0])));
-    if(!Array.isArray(input.items)||signature(input.items)!==signature(available))throw new Error('Order products changed. Reload the packing request before sending.');
-  }
-  const requested=input.same===true?available:input.items;
-  if(!Array.isArray(requested)||(!printOnly&&!requested.length)||requested.length>100)throw new Error('Choose products to prepare.');
-  if(input.same!==true){
-    const extra=[...new Set(requested.filter(i=>!available.some(line=>line.id===i.id)).map(i=>i.id))];
-    if(extra.some(id=>!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(id)))throw new Error('Choose a product from the Shopify catalog.');
-    for(let i=0;i<extra.length;i+=25){
-      const {data}=await adminGraphql(admin,`query ReworkVariants($ids:[ID!]!){nodes(ids:$ids){... on ProductVariant{${catalogFields}}}}`,{ids:extra.slice(i,i+25)});
-      if(data.nodes.some(node=>!node))throw new Error('A selected product is no longer available.');
-      available.push(...data.nodes.map(catalogItem));
-    }
-  }
-  const seen=new Set(),items=[];
-  for(const chosen of requested){
-    const source=available.find(line=>line.id===chosen.id),quantity=Number(chosen.quantity);
-    if(!source||seen.has(chosen.id)||!Number.isInteger(quantity)||quantity<1||quantity>100)throw new Error('Review products and quantities.');
-    seen.add(chosen.id);items.push({...source,quantity});
-  }
-  if(items.reduce((n,line)=>n+line.quantity,0)>100)throw new Error('Maximum 100 units per packing request.');
-  const instruction=String(input.note||'').trim();if(instruction.length>2000)throw new Error('Packing note must be at most 2000 characters.');
+  if(input.newOnly&&(shipment.orderId!=='new:'+input.token||shipment.sourceOrderId!==order.id||shipment.reference!==input.token))throw Error('New voucher not found for this request.');
+  const {items,instruction}=await validateItems(admin,input,available,printOnly);
   const note=[order.note?'Original order notes:\n'+order.note:'',instruction?'Rework instructions:\n'+instruction:''].filter(Boolean).join('\n\n');
   try{
     const created=await db.$transaction(async tx=>{
