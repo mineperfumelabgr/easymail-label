@@ -1,16 +1,22 @@
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
 import {useTranslation,useStationLanguage} from "../components/Language";
-import {sound,useWork,stopScanVoice} from "../services/station-feedback";
+import {sound,useWork,stopScanVoice,announceProduct} from "../services/station-feedback";
 import {pickupCode} from "../services/packing-metrics";
 import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
+function WishesPhoto(){
+  const tr=useTranslation();
+  return <img src="/packing-guide/wishes-card.webp" alt={tr("Handwritten wishes card")}
+    width={480} height={600}
+    style={{display:"block",width:"100%",height:"clamp(140px,24dvh,245px)",objectFit:"contain",borderRadius:12,background:"#f1eee8"}}/>;
+}
 function Finish({task}){
   const tr=useTranslation();
   const {done,set,note,samples}=task;
   if(done.note!==note&&note)return <section className="ps-note ps-note-active"><h3>{tr("Order notes")}</h3><p>{note}</p><button onClick={()=>set({note})}>{tr("Confirm notes read & followed")}</button></section>;
   if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><button onClick={()=>set({samples})}>{tr("Confirm samples added")}</button></section>;
-  if(!done.wishes)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Write the wishes card")}</h3><button onClick={()=>set({wishes:true})}>{tr("Confirm card written & added")}</button></section>;
+  if(!done.wishes)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Write the wishes card")}</h3><WishesPhoto/><button onClick={()=>set({wishes:true})}>{tr("Confirm card written & added")}</button></section>;
   return <p>{tr("Close the parcel and apply the shipping label.")}</p>;
 }
 import { useState, useRef, useEffect, useId } from "react";
@@ -197,6 +203,12 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
+  const canStart=!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
+  useEffect(()=>{
+    if(!canStart)return;
+    const timer=setTimeout(()=>announceProduct(language,1),120);
+    return ()=>clearTimeout(timer);
+  },[canStart,language,order.id]);
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
   const step=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
@@ -251,7 +263,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     const r=scanGuidedProduct(lines,counts,raw);
     const product=[activeLine.title,activeLine.variantTitle].filter(Boolean).join(" · ");
     if(r.error){setNotice({error:true,product,text:tr(r.error)});task.work.wrong();sound("wrong",language);}
-    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item",language);}
+    else {setCounts(r.counts);setChecks(old=>[...old,{type:"scan",code:raw.trim()}]);setNotice({error:false,product});sound(allVerified(lines,r.counts,true)?"last":"item",language,verified+1<required?verified+2:null);}
     setRaw("");input.current?.focus();
   }
   function confirmManual(){
@@ -260,7 +272,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     if(result.error)return;
     setCounts(result.counts);setChecks(old=>[...old,{type:"manual",id:activeLine.id,reason:manualReason}]);
     setNotice({error:false,manual:true,text:tr("Manually verified · ")+activeLine.title+" · "+tr(manualReasons[manualReason])});
-    setManualOpen(false);setManualReason("");setRaw("");sound(allVerified(lines,result.counts,true)?"last":"item");
+    setManualOpen(false);setManualReason("");setRaw("");sound(allVerified(lines,result.counts,true)?"last":"item",language,verified+1<required?verified+2:null);
   }
   const [pickupStatus,report]=useState(""),[sending,sendLabel]=useState(false),[code,change]=useState("");
   const pickupInput=useRef(null);
@@ -322,6 +334,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></section>}
 {stage==="wishes"&&    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Handwritten wishes card")}>
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{wishesConfirmed?tr("COMPLETED"):stage==="wishes"?tr("NEXT ACTION"):tr("REQUIRED FOR EVERY ORDER")}</p><h3>{tr("Write the wishes card")}</h3><p>{tr("Use the customer name in the top bar. Write the personal message and place the card inside the ")}{order.pickup?tr("shopping bag"):tr("parcel")}.</p></div></div>
+      <WishesPhoto/>
       <button type="button" className={wishesConfirmed?"ps-secondary":""} aria-pressed={wishesConfirmed} disabled={busy||!!warning||(!wishesConfirmed&&stage!=="wishes")} onClick={()=>setWishesConfirmed(!wishesConfirmed)}>{wishesConfirmed?tr("✓ Wishes card written & added"):tr("Confirm wishes card written & added")}</button>
     </section>}
     {stage==="flyer"&&<section ref={nextAction} tabIndex={-1} className="ps-manual-step ps-manual-active">

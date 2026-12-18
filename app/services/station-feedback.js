@@ -8,7 +8,23 @@ export function stopScanVoice(){
     spoken=null;
   }
 }
-function sayResult(kind,language,delay){
+const ordinals={
+  el:"- πρώτο δεύτερο τρίτο τέταρτο πέμπτο έκτο έβδομο όγδοο ένατο δέκατο ενδέκατο δωδέκατο".split(" "),
+  en:"- first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split(" ")
+};
+function productName(language,n){
+  const words=ordinals[language],greek=language==="el";
+  if(n>=100)return (greek?"Προϊόν αριθμός ":"Product number ")+n;
+  const tens=Math.floor(n/10),units=n%10;
+  const decade=greek?["","δέκατο","εικοστό","τριακοστό","τεσσαρακοστό","πεντηκοστό","εξηκοστό","εβδομηκοστό","ογδοηκοστό","ενενηκοστό"][tens]:
+    ["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"][tens];
+  const ordinal=words[n]||(units?decade+" "+words[units]:greek?decade:decade.slice(0,-1)+"ieth");
+  return ordinal+(greek?" προϊόν":" product");
+}
+export function announceProduct(language,n){
+  sayResult("prompt",language,0,n);
+}
+function sayResult(kind,language,delay,next){
   stopScanVoice();
   voiceTimer=setTimeout(()=>{
     try{
@@ -16,7 +32,9 @@ function sayResult(kind,language,delay){
       const engine=window.speechSynthesis;
       if(!engine)return;
       const wrong=kind==="wrong",greek=language==="el";
-      const text=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
+      const result=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
+      const text=kind==="prompt"?productName(language,next):
+        next&&!wrong?result+". "+productName(language,next):result;
       const utterance=new SpeechSynthesisUtterance(text);
       utterance.volume=1;
       utterance.lang=greek?"el-GR":"en-US";
@@ -29,12 +47,12 @@ function sayResult(kind,language,delay){
     }catch{/* the visual result and beep still work */}
   },delay);
 }
-export function sound(kind,language){
+export function sound(kind,language,next){
   const notes={item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
 
-    if(language)sayResult(kind,language,notes[kind].length*130+15);
+    if(language)sayResult(kind,language,notes[kind].length*130+15,next);
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
     notes[kind].forEach((hz,i)=>{
