@@ -1,0 +1,20 @@
+.mine-scan-toast,.mine-scan-error{
+  position:fixed;inset:0;margin:auto;box-sizing:border-box;
+  width:min(90vw,410px);height:fit-content;padding:24px;
+  background:white;font:500 17px/1.35 system-ui,sans-serif;
+  text-align:center;overflow-wrap:anywhere;border-radius:22px;
+  box-shadow:0 12px 60px #10213940;
+}
+.mine-scan-toast{
+  z-index:2147483646;pointer-events:none;user-select:none;
+  width:min(88vw,330px);display:grid;justify-items:center;gap:6px;
+  border:2px solid #3fa873;background:#effff5;color:#11683d;
+}
+.mine-scan-toast strong,.mine-scan-error h2{font-size:25px;margin:0}
+.mine-scan-toast span{color:#193529}
+.mine-scan-error{max-height:90dvh;overflow:auto;color:#932627;border:2px solid #cf4141}
+.mine-scan-error::backdrop{background:#10213999}
+.mine-scan-error h2:focus{outline:none}
+.mine-scan-error p{margin:14px 0}
+.mine-scan-expected{background:#fff0ee;color:#371e20;border-radius:12px;padding:14px}
+.mine-scan-error button{width:100%;padding:16px;background:#a42329;color:white;border:0;border-radius:12px;font:inherit;font-weight:700;cursor:pointer}

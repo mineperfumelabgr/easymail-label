@@ -1,4 +1,7 @@
 export default {
+  "Correct product": "Σωστό προϊόν",
+  "Incorrect product": "Λάθος προϊόν",
+  "Expected product": "Προϊόν που πρέπει να σαρώσετε",
   "parcel": "στο δέμα",
   "ACS pickup list ": "Λίστα παραλαβής ACS ",
   "issued.": "εκδόθηκε.",
