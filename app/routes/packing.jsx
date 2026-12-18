@@ -46,14 +46,14 @@ export async function loader({request}){
         {staff:await db.employee.findMany({where:{shop:identity.shop},select:{id:true,name:true,packingEnabled:true},orderBy:{name:"asc"}})};
       return data({...extra,mode:"active",view:requested,employee:identity.employee,manager},{headers:noStoreHeaders()});
     }
-    const view=["overview","packing","handover","history","printer","rework"].includes(requested)?requested:"overview";
+    const view=["overview","packing","handover","history","printer","voice","rework"].includes(requested)?requested:"overview";
     if(view==="packing"){
       const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
       return data({...page,manager,view,mode:"active"},{headers:noStoreHeaders()});
     }
     const base={view,manager,mode:"active",employee:identity.employee};
     if(view==="rework")return redirect("/packing?view=packing");
-    if(view==="printer")return data(base,{headers:noStoreHeaders()});
+    if(view==="printer"||view==="voice")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
       const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
       return data({...base,overview,ownCount},{headers:noStoreHeaders()});
@@ -93,7 +93,7 @@ export async function action({request}){
     const result=await staffAction(identity,form);
     return reply({...result,revision:Date.now()},result.error?400:200);
   }
-  const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan"].includes(intent);
+  const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan","reworkSent","reworkError"].includes(intent);
   const operation=["closeDay","acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
   if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
@@ -156,12 +156,12 @@ function StationPage(){
     if("serviceWorker" in navigator)navigator.serviceWorker.register("/packing-sw.js",{scope:"/packing"}).catch(()=>{});
   },[]);
   useEffect(()=>{
-    if(page.mode!=="active"||!["overview","rework"].includes(page.view))return;
+    if(page.mode!=="active"||!(["overview","rework"].includes(page.view)||(page.view==="packing"&&!page.own?.length)))return;
     const timer=setInterval(()=>{if(document.visibilityState==="visible"&&revalidator.state==="idle")revalidator.revalidate();},20000);
     return ()=>clearInterval(timer);
-  },[page.mode,page.view,revalidator.state,revalidator.revalidate]);
+  },[page.mode,page.view,page.own?.length,revalidator.state,revalidator.revalidate]);
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
-  return page.mode==="active"?<><PrinterPanel settings={page.view==="printer"}/>{page.view==="printer"?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<><PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 

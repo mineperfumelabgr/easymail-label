@@ -28,7 +28,7 @@ import {
   useSearchParams,
 } from "react-router";
 import { syncGenikiFulfillment } from "../services/geniki-operations.server";
-import { PDFDocument } from "pdf-lib";
+import {dispatchVoucher} from "../services/packing-rework.server";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
 import { adminGraphql, parseCodAmountOverride } from "../services/acs-create-label.server";
@@ -40,7 +40,7 @@ import {
 import { genikiLive, genikiSandbox, isCourierTestShop, readGenikiTracking } from "../services/geniki.server";
 import {
   extractPdfBytesFromAcsResponse,
-  printAcsVoucher,
+
 } from "../services/acs.server";
 import "../styles/courier.css";
 
@@ -118,7 +118,7 @@ export async function loader({ request }) {
       response={data:{orders:{nodes:collected,pageInfo}}};
     } catch (error) {
       if (!/not approved to access the Order object|protected customer data/i.test(error.message)) throw error;
-      return { view, rules, orders, rows, country, carrier, date, employees, next, shop,
+      return { station:await db.packingRework.findMany({where:{shop},orderBy:{updatedAt:"desc"},take:50,select:{id:true,orderName:true,workflow:true,status:true,printError:true,voucher:true}}),view, rules, orders, rows, country, carrier, date, employees, next, shop,
         accessNotice: "Shopify has restricted order access. In the Dev Dashboard, open this app’s Settings → Access requests → Protected customer data. Enable access, save, and reload this page." };
     }
     const { data } = response;
@@ -221,7 +221,7 @@ export async function loader({ request }) {
     if(country) rows=rows.filter(r=>r.country===country);
     if(view==="tracking") rows=rows.slice(0,250);
   }
-  return { view, rules, orders, rows, country, carrier, date, employees, next, pickupLists,pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter,genikiHandovers };
+  return { station:await db.packingRework.findMany({where:{shop},orderBy:{updatedAt:"desc"},take:50,select:{id:true,orderName:true,workflow:true,status:true,printError:true,voucher:true}}),view, rules, orders, rows, country, carrier, date, employees, next, pickupLists,pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter,genikiHandovers };
 }
 
 async function labelErrorTag(admin,id,carrier,add){
@@ -302,34 +302,15 @@ export async function action({ request }) {
   if (!ids.length || ids.length > 50)
     return { messages: ["Select 1–50 rows."] };
 
-  const keyCache=new Map();
-  async function labelsPdf(rows) {
-    async function credentials(row){const api=genikiFor(row);if(!keyCache.has(api))keyCache.set(api,await api.authenticate());return keyCache.get(api)}
-    const pdf = await PDFDocument.create();
-    for (const row of rows) {
-      try {
-        if (!row.voucher || row.status === "Cancelled")
-          throw new Error("No active voucher");
-        for (const number of row.carrier==="ACS"?[row.voucher]:(row.labels || [row.voucher])) {
-          const bytes =
-            row.carrier === "Geniki"
-              ? await genikiFor(row).pdf(await credentials(row), number)
-              : extractPdfBytesFromAcsResponse(
-                  await printAcsVoucher(number, {
-                    printType: 1,
-                    startPosition: 1,
-                  }),
-                );
-          const src = await PDFDocument.load(bytes);
-          for (const page of await pdf.copyPages(src, src.getPageIndices()))
-            pdf.addPage(page);
-        }
-      } catch (e) {
-        messages.push(row.orderName+" · PDF: "+e.message);
-      }
+  async function send(rows,workflow){
+    for(const row of rows){
+      try{
+        if(row.manualId)throw new Error("Manual shipment has no Shopify order. Use the manual shipment screen.");
+        const saved=row.id?.startsWith("legacy:")?{...row,id:"legacy:"+row.voucher}:row;
+        const result=await dispatchVoucher(admin,shop,saved,workflow||row.stationFlow);
+        messages.push(row.orderName+" · "+result.message);
+      }catch(error){messages.push(row.orderName+" · "+row.voucher+" · Not queued: "+error.message+" Check Daily Labels before retrying. Do not issue again.");}
     }
-
-    return pdf.getPageCount()?Buffer.from(await pdf.save()).toString("base64"):null;
   }
   if(intent==="packing") {
     try{return {...await packingPdf(admin,ids),messages}}catch(error){return {messages:[error.message]}}
@@ -352,7 +333,7 @@ export async function action({ request }) {
           let label=await db.courierShipment.findFirst({where:{shop,environment,OR:[{orderId:id},{sourceOrderId:id}],voucher:{not:null},status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"}});
           if(order.acs?.value && !label)label={carrier:"ACS",orderName:order.name,voucher:order.acs.value};
           if(!label || (label.carrier==="ACS" && environment==="test")){messages.push(order.name+" · No printable label available in this environment.");continue}
-          issuedRows.push(label);messages.push(order.name+" · Reprint existing voucher "+label.voucher);continue;
+          issuedRows.push({...label,orderId:label.orderId||id,stationFlow:"reprint"});messages.push(order.name+" · Reprint existing voucher "+label.voucher);continue;
         }
         const carrier=f.get("carrier-"+id);
         const pieces=Number(f.get("pieces-"+id));
@@ -366,7 +347,7 @@ export async function action({ request }) {
           codOverride:mode==="yes"?true:mode==="no"?false:null,
           codAmount:mode==="yes"?parseCodAmountOverride(f.get("amount-"+id)):null,
         });
-        issued.push(r.id);issuedRows.push(r);
+        issued.push(r.id);issuedRows.push({...r,stationFlow:"create"});
         try{await labelErrorTag(admin,id,carrier,false)}catch(err){messages.push(r.orderName+" · Error tag cleanup: "+err.message)}
         if (r.preparedBy) {
           try {
@@ -381,7 +362,7 @@ export async function action({ request }) {
         if(["ACS","Geniki"].includes(courier))try{await labelErrorTag(admin,id,courier,true)}catch(err){messages.push(name+" · Could not apply error tag: "+err.message)}
       }
     }
-    return { messages, issued, ...packingDocuments, pdf:await labelsPdf(issuedRows) };
+    await send(issuedRows);return { messages, issued, ...packingDocuments };
   }
   const rows = await db.courierShipment.findMany({
     where: { shop, id: { in: ids } },
@@ -401,7 +382,7 @@ export async function action({ request }) {
     if (!keys.has(api)) keys.set(api, await api.authenticate());
     return keys.get(api);
   }
-  if(intent==="print")return {pdf:await labelsPdf(rows),messages};
+  if(intent==="print"){await send(rows,"reprint");return {messages};}
   for (const row of rows) {
     try {
       if(row.carrier==="ACS"){
@@ -473,7 +454,7 @@ function CountryBadge({code}){
   return <span className="country-chip" data-code={code}>{flag && <span aria-hidden="true">{flag}</span>}{countries[code]||code||"—"}</span>;
 }
 export default function Workspace() {
-  const { view, rules, orders, rows, country, carrier, date, next, employees, accessNotice, pickupLists=[],pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter="",genikiHandovers=[] } =
+  const { station=[],view, rules, orders, rows, country, carrier, date, next, employees, accessNotice, pickupLists=[],pickupWarning,sandbox,dailyTotals,shop,contactAccessLimited,statusFilter="",genikiHandovers=[] } =
       useLoaderData(),
     result = useActionData(),
     busy = useNavigation().state !== "idle";
@@ -584,6 +565,12 @@ export default function Workspace() {
         {view==="orders" && <Form method="get" key={"order-filter"+p.toString()} className="controls">{[...p].filter(([k])=>!["scope","limit","q","after"].includes(k)).map(([k,v])=><input type="hidden" key={k} name={k} value={v}/>)}<input type="hidden" name="scope" value={p.get("scope")||"unfulfilled"}/><nav aria-label="Fulfillment status">{[["all","All"],["unfulfilled","Unfulfilled"],["fulfilled","Fulfilled"],["on_hold","On Hold"]].map(([value,label])=><Link key={value} aria-current={(p.get("scope")||"unfulfilled")===value?"page":undefined} to={href({scope:value,after:null})}>{label}</Link>)}</nav><label>Orders per page <select name="limit" defaultValue={p.get("limit")||"50"}>{[50,100,150,200].map(n=><option key={n}>{n}</option>)}</select></label><label>Search Shopify orders <input name="q" defaultValue={p.get("q")||""} placeholder="Customer name, order number or email"/></label><button>Apply</button></Form>}
         {view==="orders" && <p className="result-count">Search runs across Shopify order history within the selected status, before the 50–200 result limit. Choose All to include fulfilled orders. Point of Sale orders are excluded.</p>}
         {view==="daily" && <DailyHandover key={date+carrier} {...{date,carrier,sandbox,dailyTotals,pickupLists,pickupWarning,genikiHandovers}}/>}
+        {["orders","daily"].includes(view)&&station.length>0&&<details style={{margin:"12px 0"}}>
+          <summary>Packing Station · 50 most recent requests · {station.filter(t=>t.printError).length} errors</summary>
+          <table><thead><tr><th>Order</th><th>Voucher</th><th>Task</th><th>Status</th></tr></thead><tbody>
+          {station.map(t=><tr key={t.id}><td>{t.orderName}</td><td>{t.voucher}</td><td>{({choice:"New shipment",repack:"Repack",reprint:"Reprint",replace:"Replacement",return:"Return coupon",create:"Label"})[t.workflow]}</td><td>{t.printError?"Error":({queued:"Pending",packing:"In progress",label:"In progress",completed:"Completed",cancelled:"Cancelled"})[t.status]}</td></tr>)}
+          </tbody></table><small>Refresh for updates. Print-only jobs complete when Bluetooth transfer finishes.</small>
+        </details>}
         {result && <PrintDocuments result={result}/>}
         <Form method="post" key={view + p.toString()} onSubmit={validatePreparation}>
           <fieldset disabled={busy}><input type="hidden" name="dailyDate" value={date}/>
@@ -620,11 +607,11 @@ export default function Workspace() {
                           <small>Defaults to today (Greece time). Applies to new ACS + Geniki vouchers. Individual dates below take priority.</small>
                         </div>
                       </details>
-                      <button name="intent" value="both">Prepare packing slips + vouchers</button><button name="intent" value="packing" formNoValidate>Print packing slips only</button><button name="intent" value="issue">Prepare vouchers only</button>
+                      <button name="intent" value="both">Print slips + send labels to Packing Station</button><button name="intent" value="packing" formNoValidate>Print packing slips only</button><button name="intent" value="issue">Send to Packing Station</button>
                     </>
                   ) : view === "daily" ? (
                     <button name="intent" value="print">
-                      Print selected labels
+                      Send to Packing Station
                     </button>
                   ) : (
                     <button name="intent" value="refresh">

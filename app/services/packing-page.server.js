@@ -51,7 +51,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       if(!summary||(!selected.pickup&&!summary.shippingAddress))throw new Error("Order or shipping address no longer available.");
       Object.assign(selected,{country:selected.pickup?"GR":summary.shippingAddress.countryCodeV2,recipient:summary.shippingAddress?.name||summary.customer?.displayName||"",customerName:summary.customer?.displayName||summary.shippingAddress?.name||"",cod:selected.pickup?{enabled:false,amount:0}:orderCod(summary),financialStatus:summary.displayFinancialStatus,test:summary.test,note:summary.note||"",tags:summary.tags||[]});
       if(task){
-        selected.rework=task.id;selected.note=task.note||"";lines=task.items;
+        selected.rework=task.id;selected.workflow=task.workflow;selected.voucher=task.voucher;selected.note=task.note||"";lines=task.items;
         if(pending)Object.assign(pending,{rework:task.id,labels:task.labels,verified:task.verified});
       }else if(!pending){
         const order=await packingOrder(admin,current.orderId,{allowPickup:selected.pickup});

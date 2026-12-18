@@ -5,13 +5,13 @@ import {useEffect,useState} from "react";
 import {Link} from "react-router";
 import {restoreReason,warmPrinter,printerSettings,printerInfo,connectPrinter,savePrinterSettings,printShippingPdf,supported,isAndroid} from "../services/bluetooth-printer.client";
 
-export function PrinterPanel({settings}){
+export function PrinterPanel({settings,voice}){
   const tr=useTranslation();
   const [config,set]=useState(null),[online,status]=useState(false),[busy,lock]=useState(false),[message,show]=useState("");
   const [diagnosis,report]=useState("");
   const [checking,check]=useState(true);
   useEffect(()=>{
-    if(!supported()||!isAndroid())return;
+    if(voice||!supported()||!isAndroid())return;
     set(printerSettings());
     if(busy)return;
     let active=true,running=false,first=true;
@@ -49,7 +49,7 @@ export function PrinterPanel({settings}){
       window.removeEventListener("pageshow",resume);
       navigator.bluetooth.removeEventListener?.("availabilitychanged",resume);
     };
-  },[busy]);
+  },[busy,voice]);
   async function run(test){
     lock(true);show("");
     try{
@@ -62,11 +62,11 @@ export function PrinterPanel({settings}){
   if(!settings)return config?<div style={{textAlign:"right",padding:"6px 16px",background:"#fff",color:online?"#176040":"#845500"}}>{online?tr("● Printer connected"):checking||busy?tr("Looking for VEVOR…"):<><span role="status" style={{fontSize:13,marginRight:10}}>{tr(diagnosis)}</span><button type="button" disabled={busy} onClick={()=>run(false)}>{tr("Connect printer")}</button></>}{!online&&message&&message!==tr("Printer connected")&&tr(message)}</div>:null;
   return <main className="packing-station ps-standalone"><Link to="/packing">{tr("← Overview")}</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
-      <LanguagePicker/><h2>{tr("Printer settings")}</h2>
+      {voice?<><LanguagePicker/><h2>{tr("Voice settings")}</h2>
       <label className="ps-field">{tr("Packing sounds")}<select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);stopScanVoice();sound("done")}}>
           <option value="on">{tr("Basic")}</option><option value="full">{tr("Full voice guide")}</option><option value="off">{tr("Off")}</option>
         </select>
-      </label><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
+      </label></>:<><h2>{tr("Printer settings")}</h2><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
       {!config?<p>{tr("Use Chrome on the Android packing tablet.")}</p>:<>
       {!online&&<p role="status">{checking?tr("Checking VEVOR…"):tr(diagnosis)}</p>}<p>{online?tr("Connected"):tr("Disconnected")} · {printerInfo().name}</p>
       <button disabled={busy} onClick={()=>run(false)}>{tr("Connect / change printer")}</button>
@@ -77,6 +77,6 @@ export function PrinterPanel({settings}){
         }}>{values.map(v=><option key={String(v)} value={String(v)}>{typeof v==="boolean"?v?tr("Yes"):tr("No"):String(v).toUpperCase()}</option>)}</select></label>)}
       <button disabled={busy} onClick={()=>run(true)}>{tr("Print test label")}</button>
       <p role="status">{tr(message)}</p></>}
-    </section></main>;
+    </>}</section></main>;
 }
 

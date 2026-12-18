@@ -513,6 +513,12 @@ export default function PackingStation({standalone=false}){
   const [direct,enable]=useState(false);
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
+  const [repacking,repack]=useState(null);
+  const printOnly=["replace","reprint","create","return"].includes(selected?.workflow);
+  const choose=selected?.workflow==="choice"&&!pending&&repacking!==session;
+  function requestPrint(){
+    fetcher.submit({intent:"reworkPrint",reworkId:selected.rework,packed:choose?"yes":"no"},{method:"post"});
+  }
   const sent=useRef(null);
   useEffect(()=>{
     const result=fetcher.data;
@@ -523,8 +529,9 @@ export default function PackingStation({standalone=false}){
       await warmPrinter();
       if(!printerInfo().connected)throw new Error(tr("Connect printer above, then reprint this label."));
       await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · ")));
-      show(tr("Label sent · Check the printed barcode"));
-    })().catch(e=>{sound("error");show(e.message)}).finally(()=>mark(false));
+      if(result.printOnly)fetcher.submit({intent:"reworkSent",reworkId:result.reworkId},{method:"post"});
+      else show(tr("Label sent · Check the printed barcode"));
+    })().catch(e=>{sound("error");show(e.message);if(result.reworkId)fetcher.submit({intent:"reworkError",reworkId:result.reworkId},{method:"post"})}).finally(()=>mark(false));
   },[direct,fetcher.data,session]);
   useEffect(()=>{show("");},[session]);
   const heard=useRef(null);
@@ -567,13 +574,23 @@ export default function PackingStation({standalone=false}){
       {!own.length&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>navigate(href())}><PsIcon name="refresh" size={18}/>{tr(" Refresh")}</button>}
     </div>
     {fetcher.data?.released&&!own.length&&<p className="ps-feedback ps-success" role="status">{fetcher.data.releasedCount??tr("All remaining")}{tr(" orders returned to the unfulfilled queue.")}</p>}
-    {fetcher.data?.completed&&!pending&&<p className="ps-feedback ps-success" role="status">{fetcher.data.pickupReady?tr("Order ready for pickup. Customer notified by Shopify."):tr("Shipping label verified. Package completed.")}</p>}
+    {fetcher.data?.completed&&!pending&&!fetcher.data?.printOnly&&<p className="ps-feedback ps-success" role="status">{fetcher.data.pickupReady?tr("Order ready for pickup. Customer notified by Shopify."):tr("Shipping label verified. Package completed.")}</p>}
     {own.length>0&&<CurrentOrderBar key={JSON.stringify([selected?.id||pending?.orderId,selected?.note||""])} order={selected} pending={pending} codOverride={pending?null:codOverride} total={own.length}/>}
     {own.length>0?<div className="ps-layout">
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>{tr("My queue")}</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length}{tr(" remaining · processed in order")}</p>{own.map((o,i)=><div className={"ps-queue-link "+(o.carrier==="Pickup"?"ps-queue-pickup":"")} aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{o.carrier==="Pickup"?tr("Store pickup"):o.carrier+" · "+(o.pickupDate||today)} · {i===0?tr("In progress"):tr("Queued")}</span></div>{standalone&&<QueueItems row={o} current={i===0?lines:null}/>}</div>)}
       {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
       </aside>
-      <div style={{minWidth:0}}>{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{pending?<PendingLabel order={selected} task={task} direct={direct} printing={printing} key={pending.id} pending={pending} fetcher={fetcher} employee={employee.id} standalone={standalone}/>:selected?<Scanner task={task} key={session} order={selected} lines={lines} employees={employees} warning={tr(warning)} index={0} total={own.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee.id} onCodChange={setCodOverride}/>:null}</div>
+      <div style={{minWidth:0}}>{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{printOnly||choose?<section className="ps-panel ps-work-panel">
+        <p className="ps-eyebrow">{tr(({replace:"Replacement voucher",reprint:"Reprint voucher",create:"Shipping label",return:"Return coupon",choice:"New shipment"})[selected.workflow])}</p>
+        <h2>{selected.name} · {selected.customerName||selected.recipient}</h2>
+        <p>{selected.carrier} · {selected.voucher}</p>
+        {selected.workflow==="replace"&&<p role="alert">{tr("Previous voucher cancelled. Remove the old label.")}</p>}
+        {choose&&selected.note&&<p style={{whiteSpace:"pre-wrap"}}>{selected.note}</p>}
+        {fetcher.data?.error&&<p role="alert">{tr(fetcher.data.error)}</p>}
+        {!direct&&<p>{tr("Use Chrome on the Android packing tablet.")}</p>}
+        <button type="button" className="ps-primary" disabled={busy||printing||!direct} onClick={requestPrint}>{tr(choose?"Already packed":selected.workflow==="replace"?"Print new label":"Print label")}</button>
+        {choose&&<button type="button" className="ps-secondary" disabled={busy||printing} onClick={()=>repack(session)}>{tr("Repack order")}</button>}
+      </section>:pending?<PendingLabel order={selected} task={task} direct={direct} printing={printing} key={pending.id} pending={pending} fetcher={fetcher} employee={employee.id} standalone={standalone}/>:selected?<Scanner task={task} key={session} order={selected} lines={lines} employees={employees} warning={tr(warning)} index={0} total={own.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee.id} onCodChange={setCodOverride}/>:null}</div>
     </div>:<section className="ps-panel ps-selection-panel" aria-label={tr("Select unfulfilled orders")}>
       <div className="ps-order-head"><div><p className="ps-eyebrow">{tr("AVAILABLE FOR PACKING")}</p><h2>{carrier==="Pickup"?tr("Store pickup · To prepare"):carrier==="Shipping"?tr("Courier orders · To prepare"):tr("Unfulfilled orders")}</h2><p>{carrier==="Pickup"?tr("Select store pickup orders to prepare first."):tr("Select the orders you want to prepare.")}</p></div><div className="ps-available-count"><strong>{orders.length}</strong><small>{tr("on this page")}</small></div></div>
       <nav className="ps-order-tabs" aria-label={tr("Order type")}>

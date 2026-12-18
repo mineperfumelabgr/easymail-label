@@ -273,6 +273,8 @@ model PackingHandoverLock {
 
 // Admin-authorized packing work reuses one exact voucher and never re-fulfills an order.
 model PackingRework {
+  workflow String @default("repack")
+  printError Boolean @default(false)
   id String @id @default(cuid())
   shop String
   orderId String

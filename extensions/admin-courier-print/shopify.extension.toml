@@ -1,6 +1,6 @@
 api_version = "2026-10"
 [[extensions]]
-name = "Print voucher"
+name = "Send to Packing Station"
 handle = "admin-courier-print"
 type = "ui_extension"
 [[extensions.targeting]]

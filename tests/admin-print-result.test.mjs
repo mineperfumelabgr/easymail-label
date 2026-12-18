@@ -100,7 +100,7 @@ test('Geniki authentication failures are shared and cannot trigger PDF reads or 
 await build({entryPoints:['extensions/admin-courier/src/Action.tsx'],outfile:join(dir,'ui.mjs'),bundle:true,format:'esm',platform:'node',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'ui',setup(b){b.onResolve({filter:/^(preact(?:\/.*)?|@shopify\/ui-extensions\/preact|\.\/api)$/},a=>({path:a.path,namespace:'ui'}));b.onLoad({filter:/.*/,namespace:'ui'},a=>({contents:a.path==='preact'?'export const render=node=>{globalThis.__resultUI.root=node;};':a.path==='preact/hooks'?`export const useState=initial=>{const g=globalThis.__resultUI,i=g.index++;if(!(i in g.values))g.values[i]=initial;return [g.values[i],v=>g.values[i]=typeof v==='function'?v(g.values[i]):v];};export const useEffect=fn=>{if(!globalThis.__resultUI.seen){globalThis.__resultUI.effect=fn;globalThis.__resultUI.seen=true;}};`:a.path==='preact/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props});export const jsxs=jsx;`:a.path==='./api'?`export const preview=async()=>globalThis.__resultUI.fixture;export const call=(path,input)=>globalThis.__resultUI.call(path,input);`:'export {};'}));}}]});
 function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(!node||typeof node!=='object')return [];if(typeof node.type==='function')return nodes(node.type(node.props));return [node,...nodes(node.props?.children)];}
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null?'':String(node);
-test('batch result print link includes successful vouchers and retains them across retry of failed orders',async()=>{
+test('batch keeps successful vouchers across retry without opening local print',async()=>{
  const calls=[];
  globalThis.document={body:{}};
  const fixture={date:'2026-12-16',employees:[{id:'emp',name:'Employee'}],orders:[1,2].map(n=>({id:'o'+n,name:'#'+n,country:'GR',status:'UNFULFILLED',courier:'ACS',cod:0,token:'token'+n,fulfillments:[{id:'fulfillment',numbers:[]}],shipments:[]}))};
@@ -113,13 +113,13 @@ test('batch result print link includes successful vouchers and retains them acro
  tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  await tree.find(n=>n.props?.slot==='primary-action').props.onClick();tree=render();
- const selection=()=>JSON.parse(new URL(tree.find(n=>n.type==='s-button'&&n.props.href?.startsWith('app:/app/admin-voucher-print')).props.href).searchParams.get('selection'));
- assert.deepEqual(selection(),[{orderId:'o1',shipmentId:'issued-o1',returnCoupon:false}]);
+ assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
+ assert.ok(tree.some(n=>text(n)==='Review products'));
  tree.find(n=>n.type==='s-button'&&text(n).startsWith('Review and retry')).props.onClick();tree=render();
- assert.equal(selection().length,1);
+ assert.ok(tree.some(n=>text(n)==="Review products"));
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  await tree.find(n=>n.props?.slot==='primary-action').props.onClick();tree=render();
- assert.deepEqual(calls,['o1','o2','o2']);assert.equal(selection().length,2);
+ assert.deepEqual(calls,['o1','o2','o2']);assert.ok(tree.some(n=>text(n)==="Review products"));
 });
 test('Print voucher requires existing-voucher confirmation and creates only missing vouchers in a compact mixed batch',async()=>{
  const calls=[];
@@ -128,7 +128,7 @@ test('Print voucher requires existing-voucher confirmation and creates only miss
  const {Actions}=await import('file://'+join(dir,'ui.mjs'));
  const render=()=>{g.index=0;return nodes(Actions({printMode:true}));};
  render();g.effect();await new Promise(setImmediate);let tree=render();
- const button=()=>tree.find(n=>n.type==='s-button'&&text(n).startsWith('Prepare vouchers'));
+ const button=()=>tree.find(n=>n.type==='s-button'&&text(n).startsWith('Send to Packing Station'));
  assert.equal(tree[0].type,'s-admin-print-action');assert.equal(tree[0].props.src,undefined);
  assert.equal(tree.filter(n=>n.type==='s-select'&&n.props.label==='Courier').length,0,'batch rows start collapsed');
  tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
@@ -137,18 +137,9 @@ test('Print voucher requires existing-voucher confirmation and creates only miss
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Voucher already exists')).props.onChange({currentTarget:{checked:true}});tree=render();
  tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
  assert.equal(button().props.disabled,false);await button().props.onClick();tree=render();
- assert.deepEqual(calls.map(c=>[c.orderId,c.operation]),[['o2','create']]);
- const selection=JSON.parse(new URL(tree[0].props.src,'https://app.test').searchParams.get('selection'));
- assert.deepEqual(selection,[{orderId:'o1',shipmentId:'saved',returnCoupon:false},{orderId:'o2',shipmentId:'new',returnCoupon:false}]);
- const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
- try{
-  Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Android Redmi Pad SE'},configurable:true});tree=render();
-  assert.equal(tree[0].props.src,undefined,'Android must not get stuck in the native PDF preview');
-  const link=tree.find(n=>n.type==='s-button'&&n.props.href?.startsWith('app:/app/admin-voucher-print'));
-  assert.ok(link,'Android still opens the exact saved voucher selection inside the app');
-  assert.deepEqual(JSON.parse(new URL(link.props.href).searchParams.get('selection')),selection);
- }finally{Object.defineProperty(globalThis,'navigator',descriptor);}
-
+ assert.deepEqual(calls.map(c=>[c.orderId,c.operation||c.workflow]),[['o1','reprint'],['o2','create']]);
+ assert.equal(tree[0].props.src,undefined);
+ assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
 });
 async function actionHarness(call){
  globalThis.document={body:{}};
@@ -159,34 +150,32 @@ async function actionHarness(call){
  render();g.effect();await new Promise(setImmediate);return {g,render};
 }
 const reworkData=shipmentId=>({orders:[{orderId:'o1',name:'#WB-1',shipmentId,voucher:shipmentId==='old'?'OLD':'NEW',carrier:'ACS',token:'request-token',items:[{id:'variant',title:'Perfume',variantTitle:'20 ml',quantity:1}]}]});
-test('existing voucher offers direct Reprint here or Send to Packing Station without a reprint confirmation or issuance',async()=>{
+test('reprint queues the saved shipment once without issuance',async()=>{
  const calls=[];let resolvePost;
  const {render}=await actionHarness(async(path,input)=>{calls.push({path,input});return input?new Promise(resolve=>{resolvePost=resolve;}):reworkData('old');});
  let tree=render();const primary=()=>tree.find(n=>n.props?.slot==='primary-action');
- assert.match(text(primary()),/Reprint here/);assert.equal(primary().props.disabled,false);
- assert.deepEqual(JSON.parse(new URL(primary().props.href).searchParams.get('selection')),[{orderId:'o1',shipmentId:'old',returnCoupon:false}]);
- assert.ok(!tree.some(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')));
- await tree.find(n=>n.type==='s-button'&&text(n)==='Send to Packing Station').props.onClick();tree=render();
- const request=tree.find(n=>n.type==='s-button'&&text(n)==='Confirm · Send to Packing Station').props.onClick();tree=render();
- assert.equal(primary().props.disabled,true,'cannot navigate to print while the packing request is in flight');
+ assert.match(text(primary()),/Send to Packing Station/);
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm ')).props.onChange({currentTarget:{checked:true}});tree=render();
+ const request=primary().props.onClick();tree=render();
+ assert.equal(primary(),undefined,'cannot navigate to print while the packing request is in flight');
  assert.equal(tree.find(n=>n.props?.slot==='secondary-actions').props.disabled,true,'cannot close while sending');
  resolvePost({ok:true,message:'Sent to Packing Station'});await request;tree=render();
- assert.equal(calls.filter(c=>c.input).length,1);assert.equal(calls[1].path,'/api/admin-rework');assert.equal(calls[1].input.shipmentId,'old');
+ assert.equal(calls.filter(c=>c.input).length,1);assert.equal(calls[0].path,'/api/admin-rework');assert.equal(calls[0].input.shipmentId,'old');
  assert.ok(!calls.some(c=>c.path==='/api/admin-courier'),'sending never generates a voucher');
  assert.ok(tree.some(n=>n.type==='s-banner'&&text(n).includes('Sent to Packing Station')));
 });
-test('new voucher must be generated before offering destinations, and both destinations use the newly returned voucher id',async()=>{
+test('new shipment queues only the newly returned voucher id',async()=>{
  const calls=[];
  const {render}=await actionHarness(async(path,input)=>{calls.push({path,input});if(path==='/api/admin-courier')return {ok:true,message:'New voucher generated',shipmentId:'new'};return input?{ok:true,message:'Sent to Packing Station'}:reworkData('new');});
  let tree=render();tree.find(n=>n.type==='s-select'&&n.props.label==='Action').props.onChange({currentTarget:{value:'additional'}});tree=render();
  assert.ok(!tree.some(n=>n.type==='s-button'&&text(n)==='Send to Packing Station'),'old voucher must not be sent while preparing a new one');
  assert.ok(!tree.some(n=>n.props?.href?.startsWith('app:/app/admin-voucher-print')));
  tree.find(n=>n.type==='s-select'&&n.props.label==='Prepared by').props.onChange({currentTarget:{value:'emp'}});tree=render();
- tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm Generate new voucher')).props.onChange({currentTarget:{checked:true}});tree=render();
- const generate=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(generate),/Generate new voucher/);await generate.props.onClick();tree=render();
+ tree.find(n=>n.type==='s-checkbox'&&n.props.label.startsWith('Confirm Create new shipment')).props.onChange({currentTarget:{checked:true}});tree=render();
+ const generate=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(generate),/Create new shipment/);await generate.props.onClick();tree=render();
  assert.deepEqual(calls.map(c=>c.path),['/api/admin-courier'],'generation does not open or fetch any PDF');
- const print=tree.find(n=>n.props?.slot==='primary-action');assert.match(text(print),/Print here/);assert.equal(JSON.parse(new URL(print.props.href).searchParams.get('selection'))[0].shipmentId,'new');
- await tree.find(n=>n.type==='s-button'&&text(n)==='Send to Packing Station').props.onClick();tree=render();
+ assert.ok(!tree.some(n=>n.props?.href?.includes('admin-voucher-print')));
+ await tree.find(n=>n.type==='s-button'&&text(n)==='Review products').props.onClick();tree=render();
  assert.equal(JSON.parse(new URL(calls[1].path,'https://app.test').searchParams.get('selection'))[0].shipmentId,'new');
  await tree.find(n=>n.type==='s-button'&&text(n)==='Confirm · Send to Packing Station').props.onClick();
  assert.equal(calls[2].path,'/api/admin-rework');assert.equal(calls[2].input.shipmentId,'new');

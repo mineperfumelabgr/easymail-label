@@ -49,13 +49,13 @@ test('unavailable vouchers, foreign shops and an existing station reservation ca
 test('claiming is exclusive and prevents a second operator or an operator with another batch taking the task',async()=>{
  const s=fixture();const task=await claimed(s);assert.equal(task.status,'packing');assert.equal(s.pending[0].employeeId,'employee');
  await assert.rejects(reworkAction({}, {...identity,employee:{id:'other',name:'Other'}},form('reworkClaim',task)),/already claimed/);
- await assert.rejects(reworkAction({}, {...identity,employee:{id:'other',name:'Other'}},form('reworkPrint',task)),/another operator/);
+ await assert.rejects(reworkAction({}, {...identity,employee:{id:'other',name:'Other'}},form('reworkPrint',task)),/another operator|first assigned/);
 });
 test('product checks and packing checklist are replayed before printing the exact saved voucher',async()=>{
  const s=fixture(),task=await claimed(s);
- await assert.rejects(reworkAction({},identity,form('reworkPrint',task,{checks:'[]',note:task.note,samples:'2',wishes:'yes'})),/required products/);assert.equal(s.reads.length,0);
+ await assert.rejects(reworkAction({},identity,form('reworkPrint',task,{checks:'[]',note:task.note,samples:'2',flyer:'yes',wishes:'yes'})),/required products/);assert.equal(s.reads.length,0);
  const checks=[{type:'scan',code:'0001'},{type:'scan',code:'0001'},{type:'scan',code:'0002'}];
- const output=await reworkAction({},identity,form('reworkPrint',task,{checks:JSON.stringify(checks),note:task.note,samples:'2',wishes:'yes'}));
+ const output=await reworkAction({},identity,form('reworkPrint',task,{checks:JSON.stringify(checks),note:task.note,samples:'2',flyer:'yes',wishes:'yes'}));
  assert.ok(output.pdf);assert.equal(task.status,'label');assert.deepEqual(s.reads,[[{orderId,shipmentId}]]);assert.equal(s.pending[0].state,'label');
  await assert.rejects(reworkAction({},identity,form('reworkScan',task,{barcode:'OTHER'})),/Wrong shipping label/);
  const done=await reworkAction({},identity,form('reworkScan',task,{barcode:'VOUCHER'}));assert.equal(done.completed,true);assert.equal(task.status,'completed');assert.equal(task.openOrderId,null);assert.equal(s.pending.length,0);assert.equal(s.audits.at(-1).action,'completed');assert.equal(s.audits.at(-1).details.rework,true);
@@ -63,7 +63,7 @@ test('product checks and packing checklist are replayed before printing the exac
 test('a print retrieval error preserves label state for reprint and never creates another voucher',async()=>{
  const s=fixture(),task=await claimed(s);s.pdfError=true;
  const checks=[{type:'manual',id:'variant1',reason:'missing'},{type:'manual',id:'variant1',reason:'missing'},{type:'manual',id:'variant2',reason:'damaged'}];
- await assert.rejects(reworkAction({},identity,form('reworkPrint',task,{checks:JSON.stringify(checks),note:task.note,samples:'2',wishes:'yes'})),/PDF unavailable/);
+ await assert.rejects(reworkAction({},identity,form('reworkPrint',task,{checks:JSON.stringify(checks),note:task.note,samples:'2',flyer:'yes',wishes:'yes'})),/PDF unavailable/);
  assert.equal(task.status,'label');s.pdfError=false;await reworkAction({},identity,form('reworkPrint',task));assert.equal(s.audits.filter(a=>a.action==='product_check').length,1);assert.equal(s.reads.length,2);
 });
 test('admin withdrawal releases the reservation and stops future operator actions without cancelling the voucher',async()=>{
@@ -73,3 +73,26 @@ test('the linked voucher is rechecked at the station and cannot be replaced sile
  const s=fixture(),task=await claimed(s);s.shipments[0].status='Cancelled';s.shipments.push({id:'newer',voucher:'NEW',carrier:'ACS',status:'Issued'});await assert.rejects(reworkAction({},identity,form('reworkPrint',task)),/linked voucher changed/);assert.equal(s.reads.length,0);
 });
 test.after(async()=>{delete globalThis.__rework;await rm(dir,{recursive:true,force:true});});
+for(const workflow of ['replace','reprint','create'])test(workflow+' closes only after transfer and reuses the saved voucher on retry',async()=>{
+ const s=fixture();await queueRework({},'shop',input({workflow,items:[]}));
+ const t=s.tasks[0];await reworkAction({},identity,form('reworkClaim',t));
+ const run=intent=>reworkAction({},identity,form(intent,t));
+ await assert.rejects(run('reworkSent'));
+ assert.equal((await run('reworkPrint')).printOnly,true);
+ await run('reworkError');assert.equal(t.printError,true);
+ await run('reworkPrint');assert.deepEqual(s.reads,[[{orderId,shipmentId}],[{orderId,shipmentId}]]);
+ await run('reworkSent');assert.equal(t.status,'completed');assert.equal(s.pending.length,0);
+});
+test('already packed skips product checks but requires the right parcel',async()=>{
+ const s=fixture(),t=await claimed(s);
+ await reworkAction({},identity,form('reworkPrint',t,{packed:'yes'}));
+ await assert.rejects(reworkAction({},identity,form('reworkSent',t)));
+ await reworkAction({},identity,form('reworkScan',t,{barcode:'VOUCHER'}));assert.equal(t.status,'completed');
+});
+test('changed order or custom contents cannot skip checks',async()=>{
+ for(const same of [true,false]){
+ const s=fixture();await queueRework({},'shop',input({same}));const t=s.tasks[0];
+ await reworkAction({},identity,form('reworkClaim',t));s.products[0].quantity++;
+ await assert.rejects(reworkAction({},identity,form('reworkPrint',t,{packed:'yes'})));assert.equal(s.reads.length,0);
+ }
+});

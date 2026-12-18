@@ -1,3 +1,4 @@
+import {dispatchVoucher} from "../services/packing-rework.server";
 import {genikiCustomerReturn} from "../services/geniki-customer-return.server";
 import {PrintDocuments} from "../components/PrintDocuments";
 import {TrackingNumber} from "../components/TrackingNumber";
@@ -83,7 +84,10 @@ export async function action({ request }) {
       };
     }
     if (op === "order-return") {
-      return genikiCustomerReturn(shop,f);
+      const result=await genikiCustomerReturn(shop,f);
+      const row=await db.courierShipment.findFirstOrThrow({where:{shop,id:String(f.get("id"))}});
+      if(!(row.sourceOrderId||row.orderId).startsWith("gid://"))return result;
+      return await dispatchVoucher(admin,shop,row,"return");
     }
 
     if (op === "print") {
@@ -93,6 +97,7 @@ export async function action({ request }) {
       if (!row.voucher || row.status === "Cancelled")
         throw new Error("No printable voucher");
       const api = row.environment === "test" ? genikiSandbox : genikiLive;
+      if((row.sourceOrderId||row.orderId).startsWith("gid://"))return await dispatchVoucher(admin,shop,row,"reprint");
       const pdf = await api.pdf(await api.authenticate(), row.labels || [row.voucher]);
       return {
         ok:true, message: "Original label ready.",
@@ -155,7 +160,7 @@ export default function Operations() {
       <header><h1>Geniki Operations</h1><p>Manage manual shipments, customer-requested returns and order tag settings.</p><nav aria-label="Geniki operations">{[["manual","Manual shipments"],["return","Customer returns"],["tags","Order tag settings"]].map(([part,label])=><Link key={part} to={target(part)} aria-current={section===part?"page":undefined}>{label}</Link>)}</nav></header>
       {section==="return"&&!row&&<section id="customer-returns"><h2>Customer returns</h2><p>Choose a shipment originally sent with Geniki. Create the return only when the customer requests it; nothing is sent automatically.</p>
         <Form method="get" className="controls">{[...params].filter(([key])=>["host","shop","embedded"].includes(key)).map(([key,value])=><input key={key} type="hidden" name={key} value={value}/>)}<input type="hidden" name="section" value="return"/><label>Find a Geniki shipment <input name="q" defaultValue={query} placeholder="Order, customer, email or voucher"/></label><button>Search shipments</button></Form>
-        <div className="return-shipment-list">{returnShipments.map(shipment=><article key={shipment.id}><div><strong>{shipment.orderName}</strong><span>{shipment.recipientName||shipment.customerName||""} · {shipment.country}</span><TrackingNumber carrier="Geniki" number={shipment.voucher}/></div><Link className="voucher-action return-voucher-button" to={target("return",shipment.id)+"#customer-return"}>{shipment.returnSerial?"Print customer return":"Create customer return"}</Link></article>)}</div>
+        <div className="return-shipment-list">{returnShipments.map(shipment=><article key={shipment.id}><div><strong>{shipment.orderName}</strong><span>{shipment.recipientName||shipment.customerName||""} · {shipment.country}</span><TrackingNumber carrier="Geniki" number={shipment.voucher}/></div><Link className="voucher-action return-voucher-button" to={target("return",shipment.id)+"#customer-return"}>{shipment.returnSerial?"Send return to Packing Station":"Create customer return"}</Link></article>)}</div>
         {!returnShipments.length&&<p>No eligible Geniki shipments found. Returns are available for Shopify orders already shipped with Geniki.</p>}
       </section>}
       {row && (
@@ -167,7 +172,7 @@ export default function Operations() {
           <Form method="post">
             <input type="hidden" name="id" value={row.id} />
             <button disabled={busy} name="op" value="print">
-              Reprint existing label
+              Send label to Packing Station
             </button>
           </Form>
           {row.voucher &&
@@ -176,7 +181,7 @@ export default function Operations() {
             ) &&
             !["Cancelled", "Superseded"].includes(row.status) && (
               <details id="customer-return" open={section==="return" || undefined}>
-                <summary className="action-tile return-action">{row.returnSerial?"Print customer return":"Create customer return"}</summary>
+                <summary className="action-tile return-action">{row.returnSerial?"Send return to Packing Station":"Create customer return"}</summary>
                 <p>Generate a return coupon only when requested by the customer. It is not sent automatically and does not replace the original outbound tracking.</p>
                 <Form method="post">
                   <input type="hidden" name="id" value={row.id} />
@@ -203,10 +208,10 @@ export default function Operations() {
                   )}
                   <button disabled={busy} name="op" value="order-return">
                     {row.returnSerial
-                      ? "Print return PDF"
+                      ? "Send return to Packing Station"
                       : row.returnPending
                         ? "Retrieve return coupon"
-                        : "Generate return PDF"}
+                        : "Create return + send to Packing Station"}
                   </button>
                 </Form>
               </details>
