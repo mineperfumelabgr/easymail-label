@@ -5,6 +5,7 @@ import {performanceData} from "../services/performance.server";
 import {LanguageProvider,LanguagePicker} from "../components/Language";
 import "../styles/station-language.css";
 import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
+import {cancelRework} from "../services/rework-cancel.server";
 import {reworkAction} from '../services/packing-rework.server';
 import {packingOrder,packingLines} from "../services/packing-station.server";
 import {warmPrinter,isAndroid,supported} from "../services/bluetooth-printer.client";
@@ -93,13 +94,14 @@ export async function action({request}){
     const result=await staffAction(identity,form);
     return reply({...result,revision:Date.now()},result.error?400:200);
   }
-  const rework=["reworkClaim","reworkRelease","reworkPrint","reworkScan","reworkSent","reworkError"].includes(intent);
+  const rework=["reworkCancel","reworkClaim","reworkRelease","reworkPrint","reworkScan","reworkSent","reworkError"].includes(intent);
   const operation=["closeDay","acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
   if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
   try{
     const admin=await packingAdmin(identity);
+    if(intent==="reworkCancel")return reply(await cancelRework(admin,identity,form));
     return reply(rework?await reworkAction(admin,identity,form):operation?await operationsAction(admin,identity,form):await packingAction(admin,identity.shop,form,{defer:true}));
   }catch(e){return reply({error:String(e.message||"Packing request failed.")},400);}
 }

@@ -465,6 +465,31 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   </section>;
 }
 
+function CancelRework({order,disabled,onConfirm}){
+  const tr=useTranslation(),dialog=useRef(null);
+  function confirm(mode){
+    dialog.current.close();
+    onConfirm(order,mode);
+  }
+  return <>
+    <button type="button" className="ps-secondary" style={{color:"#a12a21",margin:"8px 0"}} disabled={disabled||order.waiting} onClick={e=>{e.preventDefault();e.stopPropagation();dialog.current.showModal();}}>{tr(order.waiting?"Cancelling…":"Cancel rework")}</button>
+    {typeof document!=="undefined"&&createPortal(<div className="packing-station"><dialog ref={dialog} className="ps-skip-dialog" aria-label={tr("Cancel rework")}>
+      <section className="ps-skip-modal">
+        <h3>{tr("Cancel rework")} · {order.name}</h3>
+        <strong>{order.customerName||order.recipient} · {order.carrier} · {order.voucher}</strong>
+        <p>{tr(order.review?"Check cancellation in Daily Labels. Do not use this label.":order.issued?"A new voucher was issued for this order.":"Only this request will be removed. The voucher stays unchanged.")}</p>
+        {order.workflow==="replace"&&<p>{tr("The previous voucher will not be restored.")}</p>}
+        {order.issued&&<p>{tr("Shopify fulfillment and tracking stay unchanged. Review tracking if you cancel the voucher.")}</p>}
+        <div className="ps-actions">
+          <button type="button" className="ps-secondary" autoFocus onClick={()=>dialog.current.close()}>{tr("Go back")}</button>
+          <button type="button" disabled={disabled} onClick={()=>confirm("task")}>{tr("Remove request only")}</button>
+          {order.canVoid&&<button type="button" style={{background:"#a12a21",color:"white"}} disabled={disabled} onClick={()=>confirm("voucher")}>{tr("Cancel rework and voucher")} · {order.voucher}</button>}
+        </div>
+      </section>
+    </dialog></div>,document.body)}
+  </>;
+}
+
 export default function PackingStation({standalone=false}){
   const tr=useTranslation();
   const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending,own,assigned,employee}=useLoaderData();
@@ -513,6 +538,10 @@ export default function PackingStation({standalone=false}){
   const [direct,enable]=useState(false);
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
+  function cancelTask(order,cancelMode){
+    setChosen(list=>list.filter(id=>id!==order.id));
+    fetcher.submit({intent:"reworkCancel",stage:order.cancelStage,reworkId:order.rework,scope:own.length?"assigned":"queue",voucher:order.voucher,confirmed:"yes",cancelMode},{method:"post"});
+  }
   const [repacking,repack]=useState(null);
   const printOnly=["replace","reprint","create","return"].includes(selected?.workflow);
   const choose=selected?.workflow==="choice"&&!pending&&repacking!==session;
@@ -573,6 +602,7 @@ export default function PackingStation({standalone=false}){
       {own.length>0&&<strong className="ps-chip ps-chip-blue">{own.length}{tr(" assigned")}</strong>}
       {!own.length&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>navigate(href())}><PsIcon name="refresh" size={18}/>{tr(" Refresh")}</button>}
     </div>
+    {result?.cancelled&&<p className="ps-feedback ps-info" role="status">{result.orderName} · {tr(result.voided?"Rework and voucher cancelled":"Rework removed")} · {result.voucher} {result.warning} {result.review&&tr("Check cancellation in Daily Labels. Do not use this label.")}</p>}
     {fetcher.data?.released&&!own.length&&<p className="ps-feedback ps-success" role="status">{fetcher.data.releasedCount??tr("All remaining")}{tr(" orders returned to the unfulfilled queue.")}</p>}
     {fetcher.data?.completed&&!pending&&!fetcher.data?.printOnly&&<p className="ps-feedback ps-success" role="status">{fetcher.data.pickupReady?tr("Order ready for pickup. Customer notified by Shopify."):tr("Shipping label verified. Package completed.")}</p>}
     {own.length>0&&<CurrentOrderBar key={JSON.stringify([selected?.id||pending?.orderId,selected?.note||""])} order={selected} pending={pending} codOverride={pending?null:codOverride} total={own.length}/>}
@@ -580,7 +610,7 @@ export default function PackingStation({standalone=false}){
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>{tr("My queue")}</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length}{tr(" remaining · processed in order")}</p>{own.map((o,i)=><div className={"ps-queue-link "+(o.carrier==="Pickup"?"ps-queue-pickup":"")} aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{o.carrier==="Pickup"?tr("Store pickup"):o.carrier+" · "+(o.pickupDate||today)} · {i===0?tr("In progress"):tr("Queued")}</span></div>{standalone&&<QueueItems row={o} current={i===0?lines:null}/>}</div>)}
       {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
       </aside>
-      <div style={{minWidth:0}}>{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{printOnly||choose?<section className="ps-panel ps-work-panel">
+      <div style={{minWidth:0}}>{selected?.rework&&<CancelRework key={selected.rework} order={selected} disabled={busy||printing} onConfirm={cancelTask}/>}{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{selected?.review?<p role="alert" className="ps-feedback ps-error">{tr(selected.waiting?"Cancelling…":"Check cancellation in Daily Labels. Do not use this label.")}</p>:printOnly||choose?<section className="ps-panel ps-work-panel">
         <p className="ps-eyebrow">{tr(({replace:"Replacement voucher",reprint:"Reprint voucher",create:"Shipping label",return:"Return coupon",choice:"New shipment"})[selected.workflow])}</p>
         <h2>{selected.name} · {selected.customerName||selected.recipient}</h2>
         <p>{selected.carrier} · {selected.voucher}</p>
@@ -613,7 +643,7 @@ export default function PackingStation({standalone=false}){
         <label className="ps-field">{tr("Courier")}<select name="carrier" defaultValue={carrier}><option value="">{tr("All orders")}</option><option value="Shipping">{tr("All couriers")}</option><option>ACS</option><option>Geniki</option><option value="Pickup">{tr("Store pickup")}</option></select></label>
         <button className="ps-secondary" disabled={busy}>{tr("Apply filters")}</button>
       </Form></div>}
-      <div className="ps-items ps-order-list">{orders.map(o=><label key={o.id} className={"ps-item ps-select-order "+(o.rework?"ps-rework-row ":"")+(o.pickup?"ps-pickup-order ":"")+(chosen.includes(o.id)?"ps-selected":"")}><input type="checkbox" disabled={!employee||busy} checked={chosen.includes(o.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}/><div className="ps-product"><strong>{o.name} {o.rework&&<ReworkBadge/>}</strong><span className="ps-customer">{o.recipient||tr("Recipient")}</span><div className="ps-meta"><CountryName country={o.country}/><span className={o.pickup?"ps-chip ps-pickup-chip":"ps-carrier"}>{o.pickup?tr("STORE PICKUP"):o.carrier||tr("Unassigned")}</span></div>{(o.note||o.tags?.length>0)&&<div className="ps-order-flags">{o.note&&<span className="ps-note-flag"><PsIcon name="note" size={14}/>{tr(" Note")}</span>}{o.tags?.map(t=><span className="ps-tag" key={t}>{t}</span>)}</div>}</div><OrderThumbnails preview={o.preview}/><div className="ps-order-right"><PaymentChip cod={o.cod.enabled} financialStatus={o.financialStatus}/>{chosen.includes(o.id)&&<small>{tr("Selected")}</small>}</div></label>)}</div>
+      <div className="ps-items ps-order-list">{orders.map(o=><label key={o.id} className={"ps-item ps-select-order "+(o.rework?"ps-rework-row ":"")+(o.pickup?"ps-pickup-order ":"")+(chosen.includes(o.id)?"ps-selected":"")}><input type="checkbox" disabled={!employee||busy} checked={chosen.includes(o.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,o.id]:old.filter(id=>id!==o.id))}/><div className="ps-product"><strong>{o.name} {o.rework&&<ReworkBadge/>}</strong><span className="ps-customer">{o.recipient||tr("Recipient")}</span><div className="ps-meta"><CountryName country={o.country}/><span className={o.pickup?"ps-chip ps-pickup-chip":"ps-carrier"}>{o.pickup?tr("STORE PICKUP"):o.carrier||tr("Unassigned")}</span></div>{(o.note||o.tags?.length>0)&&<div className="ps-order-flags">{o.note&&<span className="ps-note-flag"><PsIcon name="note" size={14}/>{tr(" Note")}</span>}{o.tags?.map(t=><span className="ps-tag" key={t}>{t}</span>)}</div>}</div><OrderThumbnails preview={o.preview}/><div className="ps-order-right"><PaymentChip cod={o.cod.enabled} financialStatus={o.financialStatus}/>{o.rework&&<CancelRework order={o} disabled={busy} onConfirm={cancelTask}/>}{chosen.includes(o.id)&&<small>{tr("Selected")}</small>}</div></label>)}</div>
       {!orders.length&&<p>{carrier==="Pickup"&&!next?tr("No unassigned store pickup orders to prepare."):tr("No unassigned orders on this page.")}</p>}
       {next&&<Link to={href({after:next})}>{tr("Next page →")}</Link>}
       {chosen.length>0&&<div className="ps-actionbar mine-batch">

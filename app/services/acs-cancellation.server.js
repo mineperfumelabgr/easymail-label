@@ -57,9 +57,10 @@ function extractDeleteBusinessMessage(data) {
   return String(msg || "").trim();
 }
 
-export async function cancelAcsLabel(admin, number, orderId) {
+export async function cancelAcsLabel(admin, number, orderId, requireConfirmation=false) {
  const response=await deleteAcsVoucher(number);
  const message=extractDeleteBusinessMessage(response);
+ if(requireConfirmation&&!(response?.ACSOutputResponce||response?.ACSOutputResponse)?.ACSValueOutput?.[0])throw Error("ACS did not confirm cancellation.");
  if(message) throw new Error(message);
  if(orderId){
  const {data}=await adminGraphql(admin,'query($id:ID!){order(id:$id){metafield(namespace:"acs",key:"voucher_number"){value}}}',{id:orderId});

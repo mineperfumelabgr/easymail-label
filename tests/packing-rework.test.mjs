@@ -6,13 +6,15 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 const dir=await mkdtemp(join(tmpdir(),'packing-rework-'));
 const mocks={
+ 'acs-cancellation.server':`export const cancelAcsLabel=async(_,number)=>{globalThis.__rework.calls.push(number);if(globalThis.__rework.fail)throw Error('timeout');return 'Voucher cancelled'};`,
+ 'geniki.server':`export const genikiLive={authenticate:async()=>'token',cancel:async(_,job)=>globalThis.__rework.calls.push(job)},genikiSandbox=genikiLive;`,
  'db.server':`export default new Proxy({},{get:(_,key)=>globalThis.__rework.db[key]});`,
- 'admin-courier.server':`export const orderIds=ids=>{if(!ids.length||ids.length>50||ids.some(id=>!/^gid:\\/\\/shopify\\/Order\\/\\d+$/.test(id)))throw Error('Invalid orders');return ids;};export const courierOrder=async(admin,shop,id)=>{const s=globalThis.__rework;assertShop(shop);return {order:s.order,shipments:s.shipments};};function assertShop(shop){if(shop!=='shop')throw Error('Foreign shop');}`,
+ 'admin-courier.server':`export const orderIds=ids=>{if(!ids.length||ids.length>50||ids.some(id=>!/^gid:\\/\\/shopify\\/Order\\/\\d+$/.test(id)))throw Error('Invalid orders');return ids;};export const courierOrder=async(admin,shop,id)=>{const s=globalThis.__rework;assertShop(shop);return {order:s.order,shipments:s.shipments,environment:'live'};};function assertShop(shop){if(shop!=='shop')throw Error('Foreign shop');}`,
  'acs-create-label.server':`export const adminGraphql=async(admin,query,variables)=>query.includes('ReworkVariants')?({data:{nodes:variables.ids.map(id=>globalThis.__rework.catalog?.find(i=>i.id===id)||null)}}):({data:{order:{lineItems:{pageInfo:{hasNextPage:false},nodes:globalThis.__rework.products}}}});`,
  'admin-courier-print.server':`export const savedVoucherPdf=async(admin,shop,selection)=>{globalThis.__rework.reads.push(selection);if(globalThis.__rework.pdfError)throw Error('Carrier PDF unavailable');return Buffer.from('%PDF-test');};`,
 };
-await build({entryPoints:['app/services/packing-rework.server.js'],outfile:join(dir,'service.mjs'),bundle:true,format:'esm',platform:'node',plugins:[{name:'rework-boundaries',setup(b){b.onResolve({filter:/\/(db\.server|admin-courier\.server|acs-create-label\.server|admin-courier-print\.server)$/},a=>({path:a.path.split('/').pop(),namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path]}));}}]});
-const {queueRework,reworkAction,reworkPreview}=await import('file://'+join(dir,'service.mjs'));
+await build({stdin:{contents:"export * from './app/services/packing-rework.server.js';export * from './app/services/rework-cancel.server.js';",resolveDir:process.cwd()},outfile:join(dir,'service.mjs'),bundle:true,format:'esm',platform:'node',plugins:[{name:'rework-boundaries',setup(b){b.onResolve({filter:/\/(acs-cancellation\.server|geniki\.server|db\.server|admin-courier\.server|acs-create-label\.server|admin-courier-print\.server)$/},a=>({path:a.path.split('/').pop(),namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path]}));}}]});
+const {cancelRework,queueRework,reworkAction,reworkPreview}=await import('file://'+join(dir,'service.mjs'));
 const orderId='gid://shopify/Order/123',shipmentId='saved',token='12345678-1234-1234-1234-123456789abc';
 function fixture(){
  const s={order:{id:orderId,name:'#WB-123',sourceName:'web',note:'Original instructions'},shipments:[{id:shipmentId,voucher:'VOUCHER',carrier:'ACS',status:'Issued',labels:['VOUCHER']}],products:[{id:'line1',title:'Perfume',quantity:2,variantTitle:'20 ml',variant:{id:'variant1',product:{productType:'EAU DE PARFUM'},barcodes:{nodes:[{value:'0001'}]}}},{id:'line2',title:'Other perfume',quantity:1,variantTitle:'50 ml',variant:{id:'variant2',product:{productType:'EAU DE PARFUM'},barcodes:{nodes:[{value:'0002'}]}}}],tasks:[],pending:[],audits:[],reads:[],clock:0};
@@ -95,4 +97,43 @@ test('changed order or custom contents cannot skip checks',async()=>{
  await reworkAction({},identity,form('reworkClaim',t));s.products[0].quantity++;
  await assert.rejects(reworkAction({},identity,form('reworkPrint',t,{packed:'yes'})));assert.equal(s.reads.length,0);
  }
+});
+async function cancellation(workflow,carrier='ACS',assigned=false){
+ const s=fixture();s.calls=[];
+ const row=s.shipments[0];
+ Object.assign(row,{shop:'shop',carrier,environment:'live',sourceOrderId:orderId,orderId:workflow==='create'?orderId:workflow==='replace'?'replace:abc':'new:abc',jobId:'job-5',preparedBy:'Admin',pickupDate:'2026-12-18'});
+ s.db.courierShipment={...s.db.packingRework,findFirst:async()=>row,updateMany:async({data})=>{Object.assign(row,data);return {count:1}}};
+ s.db.acsTrackingSnapshot={updateMany:async()=>({count:0})};
+ await queueRework({},'shop',input({workflow,same:workflow!=='repack'}));
+ const t=s.tasks[0];if(assigned)await reworkAction({},identity,form('reworkClaim',t));
+ const cancel=(cancelMode,extra={},who=identity)=>cancelRework({},who,form('reworkCancel',t,{cancelMode,stage:t.status,scope:assigned?'assigned':'queue',voucher:t.voucher,confirmed:'yes',...extra}));
+ return {s,t,row,cancel};
+}
+test('remove only never calls a carrier, including queued reprint and new shipments',async()=>{
+ for(const flow of ['reprint','choice','replace','create','repack']){
+ const {s,t,row,cancel}=await cancellation(flow);
+ if(flow==='reprint')await assert.rejects(cancel('voucher'));
+ await cancel('task');assert.equal(s.pending.length,0);assert.equal(t.status,'cancelled');assert.equal(row.status,'Issued');assert.deepEqual(s.calls,[]);
+ }
+});
+for(const flow of ['choice','repack','create','replace'])for(const carrier of ['ACS','Geniki'])test('cancel exact '+carrier+' voucher for '+flow,async()=>{
+ const {s,t,row,cancel}=await cancellation(flow,carrier,true);
+ if(flow==='choice')await reworkAction({},identity,form('reworkPrint',t,{packed:'yes'}));
+ await assert.rejects(cancel('voucher',{confirmed:'no'}));
+ await assert.rejects(cancel('voucher',{voucher:'OLD'}));
+ await assert.rejects(cancel('voucher',{}, {...identity,employee:{id:'another'}}));
+ const results=await Promise.allSettled([cancel('voucher'),cancel('voucher')]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ assert.deepEqual(s.calls,[carrier==='ACS'?'VOUCHER':'job-5']);assert.equal(row.status,'Cancelled');assert.equal(t.openOrderId,null);assert.equal(s.pending.length,0);
+});
+test('original, stale and delivered vouchers cannot be cancelled by a repack',async()=>{
+ const {s,row,cancel}=await cancellation('repack');
+ row.orderId=orderId;await assert.rejects(cancel('voucher'));row.orderId='new:abc';
+ row.status='DELIVERED';await assert.rejects(cancel('voucher'));assert.deepEqual(s.calls,[]);
+});
+test('uncertain response blocks automatic retry and printing but allows removing the task',async()=>{
+ const {s,t,cancel}=await cancellation('choice','ACS',true);s.fail=true;
+ assert.equal((await cancel('voucher')).review,true);
+ await assert.rejects(cancel('voucher'));await assert.rejects(reworkAction({},identity,form('reworkPrint',t,{packed:'yes'})));
+ await cancel('task');assert.equal(s.calls.length,1);assert.equal(s.pending.length,0);
 });
