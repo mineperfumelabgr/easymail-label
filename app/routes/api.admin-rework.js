@@ -10,7 +10,7 @@ export async function action({request}){
  const {admin,session,cors}=await authenticate.admin(request);
  try{
  const body=await request.json();
- if(!body.cancel&&(!['reprint','return'].includes(body.workflow)||body.same!==true))throw Error("Use New shipment to create and send a new voucher.");
+ if(!body.cancel&&(body.workflow!=='reprint'||body.same!==true))throw Error("Use New shipment to create and send a new voucher.");
  return cors(Response.json(await queueRework(admin,session.shop,body),{headers}));}
  catch(e){return cors(Response.json({error:e.message},{status:400,headers}));}
 }

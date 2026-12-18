@@ -91,15 +91,16 @@ export async function queueRework(admin,shop,input){
     },{isolationLevel:'Serializable'});
     return {ok:true,message:'Rework request cancelled. Voucher and fulfillment unchanged.'};
   }
+  if(input.workflow==='return')throw Error('Return labels are only sent to customers.');
   const prior=await db.packingRework.findUnique({where:{shop_requestToken:{shop,requestToken:input.token}}});
   if(prior){if(prior.orderId!==input.orderId||prior.shipmentId!==input.shipmentId)throw new Error('This request token belongs to another packing request.');return {ok:true,message:'Already sent to Packing Station.',reworkId:prior.id};}
-  const printOnly=['reprint','replace','return','create'].includes(input.workflow);
+  const printOnly=['reprint','replace','create'].includes(input.workflow);
   const workflow=printOnly?input.workflow:input.same===true?'choice':'repack';
   if(printOnly&&input.same!==true)throw new Error('Print requests cannot modify products.');
   const [{order,shipments},available]=await Promise.all([courierOrder(admin,shop,input.orderId),printOnly?[]:products(admin,input.orderId)]);
   const shipment=shipments.find(s=>s.id===input.shipmentId);
   if(order.cancelledAt||isPosOrder(order)||!live(shipment))throw new Error('The selected voucher is no longer active.');
-  if(workflow==='return'&&!shipment.returnSerial)throw new Error('Return coupon unavailable.');
+
   if(input.newOnly&&(shipment.orderId!=='new:'+input.token||shipment.sourceOrderId!==order.id||shipment.reference!==input.token))throw Error('New voucher not found for this request.');
   const {items,instruction}=await validateItems(admin,input,available,printOnly);
   const note=[order.note?'Original order notes:\n'+order.note:'',instruction?'Rework instructions:\n'+instruction:''].filter(Boolean).join('\n\n');
@@ -130,6 +131,7 @@ export async function reworkAction(admin,identity,form){
   const {shop,employee}=identity,id=String(form.get('reworkId')||''),intent=String(form.get('intent')||'');
   const task=await db.packingRework.findFirst({where:{shop,id,status:{in:['queued','packing','label']}}});
   if(!task)throw new Error('Packing request unavailable. Refresh.');
+  if(task.workflow==='return'&&!intent.toLowerCase().includes('cancel'))throw Error('Cancel this old return task. Return labels are for customers only.');
   if(task.workflow==='review')throw new Error('Check cancellation in Daily Labels. Do not use this label.');
   if(intent==='reworkClaim'){
     await exactShipment(admin,shop,task);
@@ -174,7 +176,7 @@ export async function reworkAction(admin,identity,form){
       });
     }else if(JSON.stringify(task.labels)!==JSON.stringify(labels))throw new Error('Voucher parcel numbers changed.');
     let pdf;
-    try{pdf=await savedVoucherPdf(admin,shop,[{orderId:task.orderId,shipmentId:task.shipmentId,...(task.workflow==='return'?{returnCoupon:true}:{})}]);
+    try{pdf=await savedVoucherPdf(admin,shop,[{orderId:task.orderId,shipmentId:task.shipmentId}]);
     }catch(error){
       await db.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'label'},data:{printError:true}});
       throw error;

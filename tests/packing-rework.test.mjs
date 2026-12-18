@@ -157,3 +157,9 @@ test('custom quantities are checked before issuance and force repacking',async()
  await dispatchNewShipment({},'shop',request,{ok:true,shipmentId},plan);
  assert.equal(s.tasks[0].workflow,'repack');assert.equal(s.tasks[0].items.length,1);
 });
+test('customer returns never create a packing task',async()=>{
+ const s=fixture();
+ await assert.rejects(queueRework({},'shop',input({workflow:'return'})),/only sent to customers/);
+ assert.equal(s.tasks.length,0);
+ assert.equal(s.pending.length,0);
+});
