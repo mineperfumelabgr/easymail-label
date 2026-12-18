@@ -155,13 +155,13 @@ function ScanFeedback({notice,onConfirm}){
   return <dialog ref={dialog} className="mine-scan-error" role="alertdialog" aria-labelledby={id} aria-describedby={id+"-detail"}
     onCancel={e=>e.preventDefault()}>
     <PsIcon name="alert" size={52}/>
-    <h2 id={id} ref={title} tabIndex={-1}>{tr("Incorrect product")}</h2>
+    <h2 id={id} ref={title} tabIndex={-1}>{tr(notice.heading||"Incorrect product")}</h2>
     <div id={id+"-detail"}>
       <p>{notice.text}</p>
-      <p className="mine-scan-expected">{tr("Expected product")}<br/><strong>{notice.product}</strong></p>
-      <p>{tr("Remove the incorrect or extra item before continuing.")}</p>
+      <p className="mine-scan-expected">{tr(notice.expected||"Expected product")}<br/><strong>{notice.product}</strong></p>
+      <p>{tr(notice.instruction||"Remove the incorrect or extra item before continuing.")}</p>
     </div>
-    <button type="button" onClick={onConfirm}>{tr("Item removed — Continue scanning")}</button>
+    <button type="button" onClick={onConfirm}>{tr(notice.confirm||"Item removed — Continue scanning")}</button>
   </dialog>;
 }
 
@@ -364,19 +364,43 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   const labels=Array.isArray(pending.labels)?pending.labels:[];
   const verified=Array.isArray(pending.verified)?pending.verified:[];
   const result=fetcher.data;
-  useEffect(()=>{if(!busy&&pending.state==="label")input.current?.focus();},[busy,pending.state,verified.length]);
+  const [rejected,reject]=useState(null);
+  const [dismissed,dismiss]=useState(null);
+  const serverError=result!==dismissed&&/wrong shipping label|this label was already verified/i.test(result?.error||"")?result.error:null;
+  const scanError=rejected||serverError;
+  const remaining=labels.filter(n=>!verified.includes(n));
   const ready=pending.finishSamples==null||task.ready;
-  useEffect(()=>{if(ready&&!busy&&!printing)input.current?.focus();},[ready,busy,printing]);
+  useEffect(()=>{
+    if(ready&&!busy&&!printing&&!scanError&&pending.state==="label")input.current?.focus();
+  },[ready,busy,printing,scanError,pending.state,verified.length]);
   function send(intent){
-    if(busy)return;
-    if(intent==="label"&&scanLabel(labels,verified,barcode).error)task.work.wrong();
+    if(busy||scanError)return;
+    if(intent==="label"){
+      const check=scanLabel(labels,verified,barcode);
+      if(check.error){
+        task.work.wrong();
+        setBarcode("");
+        reject(check.error);
+        sound("wrong");
+        return;
+      }
+    }
     fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan":"reworkPrint"):intent,reworkId:pending.rework||"",employee,note:task.done.note||"",samples:String(task.done.samples||0),wishes:task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
   if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>{tr("Store pickup · Review")}</strong></div><p>{pending.message||tr("Checking the Ready for pickup status.")}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{tr(result.error)}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check pickup status")}</button><small>{tr("No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.")}</small></section>;
   return <section className="ps-panel ps-work-panel ps-label-panel" aria-label={tr("Verify shipping label")}>
+    {scanError&&<ScanFeedback notice={{
+      error:true,
+      heading:/already verified/i.test(scanError)?"Label already scanned":"Wrong shipping label",
+      text:[pending.orderName,order?.customerName||order?.recipient,pending.carrier].filter(Boolean).join(" · "),
+      expected:"Barcodes still to scan",
+      product:remaining.join(" · ")||"—",
+      instruction:"Check the parcel and scan the matching shipping label.",
+      confirm:"OK — Scan again"
+    }} onConfirm={()=>{dismiss(result);reject(null);setBarcode("");}}/>}
     <div className="ps-voucher-id"><strong>{pending.orderName}</strong> · {order?.recipient||order?.customerName} {pending.rework&&<ReworkBadge/>}</div><div className="ps-section-heading"><h3>{pending.state==="label"?ready?tr("Verify shipping label"):tr("Finish packing"):tr("Shipment review")}</h3><span>{pending.carrier}</span></div>
-    {result?.error&&<p className="ps-feedback ps-error" role="alert">{tr(result.error)}</p>}
+    {result?.error&&!/wrong shipping label|this label was already verified/i.test(result.error)&&<p className="ps-feedback ps-error" role="alert">{tr(result.error)}</p>}
     {result?.warnings?.length>0&&<p role="status">{tr(result.warnings.join(" · "))}</p>}
     {pending.state==="label"?<>
       <div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/>{tr(" Scan all labels to complete the order")}</div>
@@ -386,7 +410,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       <p>{tr("Apply the correct label to the package and scan its barcode. Verify every parcel before continuing.")}</p>
       <ul className="ps-label-list">{labels.map(n=><li key={n} className={verified.includes(n)?"ps-label-verified":""}><PsIcon name={verified.includes(n)?"check":"scan"} size={19}/><span>{n}</span><small>{verified.includes(n)?tr("Verified"):tr("Awaiting scan")}</small></li>)}</ul>
       <div className="ps-scan-card"><div className="ps-scan-title"><div className="ps-scan-icon"><PsIcon name="scan" size={24}/></div><div><h3>{tr("Scan applied label")}</h3><p>{tr("The next order opens after verification.")}</p></div></div><form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(barcode.trim())send("label");}}>
-        <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} disabled={busy} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
+        <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} inputMode="none" disabled={busy||!!scanError} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
       </form></div></>}
       <button type="button" className="ps-secondary" disabled={busy||printing} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
 
