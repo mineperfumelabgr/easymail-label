@@ -382,6 +382,8 @@ export default {
   "Looking for VEVOR…": "Αναζήτηση VEVOR…",
   "Connect printer": "Σύνδεση εκτυπωτή",
   "← Overview": "← Επισκόπηση",
+  "Basic": "Βασική καθοδήγηση",
+  "Full voice guide": "Πλήρης φωνητική καθοδήγηση",
   "Packing sounds": "Ήχοι συσκευασίας",
   "On": "Ενεργοί",
   "Off": "Ανενεργοί",

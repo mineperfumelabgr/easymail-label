@@ -4,8 +4,8 @@ let voiceTimer,spoken;
 export function stopScanVoice(){
   clearTimeout(voiceTimer);
   if(spoken){
-    try{window.speechSynthesis.cancel()}catch{/* speech unavailable */}
     spoken=null;
+    try{window.speechSynthesis.cancel()}catch{/* speech unavailable */}
   }
 }
 const ordinals={
@@ -21,8 +21,61 @@ function productName(language,n){
   const ordinal=words[n]||(units?decade+" "+words[units]:greek?decade:decade.slice(0,-1)+"ieth");
   return ordinal+(greek?" προϊόν":" product");
 }
-export function announceProduct(language,n){
-  sayResult("prompt",language,0,n);
+export function announceProduct(language,n,line){
+  sayResult("prompt",language,0,n,undefined,line);
+}
+
+function fullGuide(){
+  try{return localStorage.getItem("mine.station.sound")==="full"}catch{return false}
+}
+
+function productSpeech(line){
+  const title=String(line.title||"").trim();
+  const variant=String(line.variantTitle||"").trim();
+  const size=(variant+" "+title).match(/\b(\d+)\s*ml\b/i);
+  const name=title.replace(/\s*[-–·/]?\s*\b\d+\s*ml\b/ig,"").trim();
+  const key=name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const italian=new Map([["alleria","Allèria"],["sigpepper","Signor Pepper"],["vanigliaemu","Vaniglia e mù"],["carme","Carmè"],["vesevo","Vesèvo"]]);
+  const parts=[[italian.has(key)?"it":"en",italian.get(key)||name]];
+  if(size)parts.push(["en",size[1]+" milliliters"]);
+  return parts;
+}
+
+export function announceStep(language,stage,count){
+  if(!fullGuide())return;
+  const prompts={
+    notes:["Check the order notes.","Έλεγξε τις σημειώσεις της παραγγελίας."],
+    samples:["Add "+count+" samples.","Πρόσθεσε "+count+" δείγματα."],
+    wishes:["Write and add the card.","Γράψε την κάρτα και βάλε την στο πακέτο."],
+    flyer:["Scent the package and add the flyer.","Αρωμάτισε το πακέτο και πρόσθεσε το φυλλάδιο."],
+    shipping:["Print the shipping label.","Εκτύπωσε την ετικέτα αποστολής."],
+    label:["Scan the shipping label.","Σκάναρε την ετικέτα αποστολής."],
+    bag:["Scan the bag label.","Σκάναρε την ετικέτα της σακούλας."]
+  };
+  const phrase=prompts[stage]?.[language==="el"?1:0];
+  if(phrase)sayResult("step",language,0,undefined,undefined,undefined,phrase);
+}
+
+function speakParts(engine,parts){
+  const voices=engine.getVoices();
+  function play(){
+    if(!parts.length||document.hidden)return;
+    const [lang,text]=parts.shift();
+    const u=new SpeechSynthesisUtterance(text);
+    u.volume=1;
+    u.lang={el:"el-GR",it:"it-IT",en:"en-US"}[lang];
+    const matches=voices.filter(v=>v.lang.toLowerCase().split(/[-_]/)[0]===lang);
+    const voice=matches.find(v=>v.localService&&v.lang===u.lang)||matches.find(v=>v.localService)||matches[0];
+    if(voice)u.voice=voice;
+    u.onend=u.onerror=()=>{
+      if(spoken!==u)return;
+      spoken=null;
+      try{play()}catch{/* Keep scanning available without TTS. */}
+    };
+    spoken=u;
+    engine.speak(u);
+  }
+  play();
 }
 function completionMessage(greek,carrier){
   const courier=carrier==="ACS"?(greek?"Έι σι ες":"A C S"):
@@ -30,7 +83,7 @@ function completionMessage(greek,carrier){
   const message=greek?"Η παραγγελία ολοκληρώθηκε":"Order complete";
   return courier?message+". "+courier:message;
 }
-function sayResult(kind,language,delay,next,carrier){
+function sayResult(kind,language,delay,next,carrier,line,phrase){
   stopScanVoice();
   voiceTimer=setTimeout(()=>{
     try{
@@ -39,26 +92,20 @@ function sayResult(kind,language,delay,next,carrier){
       if(!engine)return;
       const wrong=kind==="wrong",greek=language==="el";
       const result=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
-      const text=kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
-        next&&!wrong?result+". "+productName(language,next):result;
-      const utterance=new SpeechSynthesisUtterance(text);
-      utterance.volume=1;
-      utterance.lang=greek?"el-GR":"en-US";
-      const voices=engine.getVoices().filter(v=>v.lang.toLowerCase().split(/[-_]/)[0]===language);
-      const preferred=voices.find(v=>v.localService&&v.lang===utterance.lang)||voices.find(v=>v.localService)||voices[0];
-      if(preferred)utterance.voice=preferred;
-      utterance.onend=utterance.onerror=()=>{if(spoken===utterance)spoken=null};
-      spoken=utterance;
-      engine.speak(utterance);
+      const text=phrase|| (kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
+        next&&!wrong?result+". "+productName(language,next):result);
+      const parts=[[language,text]];
+      if(line&&next&&fullGuide())parts.push(...productSpeech(line));
+      speakParts(engine,parts.filter(([,text])=>text));
     }catch{/* the visual result and beep still work */}
   },delay);
 }
-export function sound(kind,language,next,carrier){
+export function sound(kind,language,next,carrier,line){
   const notes={item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
 
-    if(language)sayResult(kind,language,notes[kind].length*130+15,next,carrier);
+    if(language)sayResult(kind,language,notes[kind].length*130+15,next,carrier,line);
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
     notes[kind].forEach((hz,i)=>{
