@@ -14,6 +14,7 @@ function greek(s){
   for(const p of phrases)if(out.includes(p))out=out.replaceAll(p,el[p]);
   return out.replace(/ACS pickup list (\d+) issued\./g,"Εκδόθηκε η λίστα ACS $1.").replace(/Λίστα παραλαβής ACS (\d+) issued\./g,"Εκδόθηκε η λίστα ACS $1.").replace("Geniki · ","Γενική · ");
 }
+export function useStationLanguage(){return useContext(Locale).lang}
 export function useTranslation(){return useContext(Locale).lang==="el"?greek:unchanged}
 export function LanguageProvider({children}){
   const [lang,set]=useState("en");
