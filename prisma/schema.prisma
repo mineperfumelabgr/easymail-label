@@ -327,3 +327,13 @@ model RetailVisibility {
   expires DateTime?
   managerId String?
 }
+
+model GreekClip {
+  shop String
+  phrase String
+  pronunciation String
+  audio Bytes?
+  state String
+  updated DateTime @updatedAt
+  @@id([shop,phrase])
+}

@@ -24,6 +24,7 @@ export default function App() {
         <s-link href="/app/geniki-operations">Geniki Operations</s-link>
         <s-link href="/app/vouchers">EasyMail Daily Labels</s-link>
         <s-link href="/app/employees">Employees and tablets</s-link>
+        <s-link href="/app/voice">Voice Management</s-link>
         <s-link href="/app/performance">Performance</s-link>
         <s-link href="/app/packing-history">Packing History</s-link>
         <s-link href="/app?view=tracking">Courier Tracking</s-link>

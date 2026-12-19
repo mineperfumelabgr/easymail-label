@@ -1,12 +1,13 @@
-import {useTranslation} from "../components/Language";
+import {useTranslation,useStationLanguage} from "../components/Language";
 import {LanguagePicker} from "./Language";
-import {sound,stopScanVoice} from "../services/station-feedback";
+import {loadGreekVoice,sound,stopScanVoice} from "../services/station-feedback";
 import {useEffect,useState} from "react";
 import {Link} from "react-router";
 import {restoreReason,warmPrinter,printerSettings,printerInfo,connectPrinter,savePrinterSettings,printShippingPdf,supported,isAndroid} from "../services/bluetooth-printer.client";
 
 export function PrinterPanel({settings,voice}){
   const tr=useTranslation();
+  const greek=useStationLanguage()==="el";
   const [config,set]=useState(null),[online,status]=useState(false),[busy,lock]=useState(false),[message,show]=useState("");
   const [diagnosis,report]=useState("");
   const [checking,check]=useState(true);
@@ -63,7 +64,8 @@ export function PrinterPanel({settings,voice}){
   return <main className="packing-station ps-standalone"><Link to="/packing">{tr("← Overview")}</Link>
     <section className="ps-panel" style={{padding:24,maxWidth:640,margin:"24px auto"}}>
       {voice?<><LanguagePicker/><h2>{tr("Voice settings")}</h2>
-      <label className="ps-field">{tr("Packing sounds")}<select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);stopScanVoice();sound("done")}}>
+      {greek&&<label className="ps-field">Ελληνική φωνή<select ref={node=>{if(node)node.value=localStorage.getItem("mine.station.greekVoice")||"android"}} onChange={e=>{stopScanVoice();localStorage.setItem("mine.station.greekVoice",e.target.value);loadGreekVoice()}}><option value="android">Android</option><option value="max">Max in Greek</option></select></label>}
+      <label className="ps-field">{tr("Packing sounds")}<select ref={node=>{if(node)try{node.value=localStorage.getItem("mine.station.sound")||"on"}catch{}}} onChange={e=>{localStorage.setItem("mine.station.sound",e.target.value);stopScanVoice();if(greek)loadGreekVoice();sound("done")}}>
           <option value="on">{tr("Basic")}</option><option value="full">{tr("Full voice guide")}</option><option value="off">{tr("Off")}</option>
         </select>
       </label></>:<><h2>{tr("Printer settings")}</h2><p>VEVOR Y468BT · 100 × 170 mm · Raw</p>
