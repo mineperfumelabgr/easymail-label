@@ -150,7 +150,8 @@ export async function reworkAction(admin,identity,form){
     await db.$transaction(async tx=>{const released=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'queued',employeeId:null}});if(!released.count)throw new Error('Packing request changed. Refresh.');await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:employee.id,message:'ADMIN_REWORK'},data:{employeeId:'__admin_rework__'}});await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,action:'skip',orderId:task.orderId,orderName:task.orderName,details:{...metrics(form),rework:true}}});});return {released:true};
   }
   const {row,labels}=await exactShipment(admin,shop,task);
-  const printOnly=['reprint','replace','create','return'].includes(task.workflow);
+  const printOnly=task.workflow==='create';
+  const skipProductChecks=printOnly||task.workflow==='reprint'||task.workflow==='replace';
   if(intent==='reworkError'&&task.status==='label'){
     await db.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'label'},data:{printError:true}});
     return {failed:true};
@@ -163,7 +164,7 @@ export async function reworkAction(admin,identity,form){
       if(signature(await products(admin,task.orderId))!==signature(task.items))throw new Error('Order changed. Ask admin to review the request.');
     }
     if(task.status==='packing'){
-      if(!printOnly&&!shortcut){
+      if(!skipProductChecks&&!shortcut){
       let checks;try{checks=JSON.parse(String(form.get('checks')||'[]'));}catch{throw new Error('Invalid product checks.');}
       verifyPackingChecks(task.items,checks);
       if(form.get('flyer')!=='yes'||form.get('note')!==String(task.note||'').trim()||form.get('wishes')!=='yes'||Number(form.get('samples'))!==giftSampleCount(task.items))throw new Error('Confirm the packing note, samples and wishes card.');
@@ -172,7 +173,7 @@ export async function reworkAction(admin,identity,form){
         const changed=await tx.packingRework.updateMany({where:{shop,id,employeeId:employee.id,status:'packing',updatedAt:task.updatedAt},data:{status:'label',labels,verified:[]}});
         if(!changed.count)throw new Error('Packing request changed. Refresh.');
         const reserved=await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:employee.id,message:'ADMIN_REWORK',state:'rework'},data:{state:'label',labels}});if(!reserved.count)throw new Error('Packing reservation changed. Refresh.');
-        await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:printOnly?'label_requested':shortcut?'already_packed':'product_check',details:{rework:true,units:task.items.reduce((n,line)=>n+line.quantity,0),samples:giftSampleCount(task.items)}}});
+        await tx.packingAudit.create({data:{shop,employeeId:employee.id,employeeName:employee.name,sessionId:task.pendingId,orderId:task.orderId,orderName:task.orderName,carrier:task.carrier,action:skipProductChecks?'label_requested':shortcut?'already_packed':'product_check',details:{rework:true,units:task.items.reduce((n,line)=>n+line.quantity,0),samples:giftSampleCount(task.items)}}});
       });
     }else if(JSON.stringify(task.labels)!==JSON.stringify(labels))throw new Error('Voucher parcel numbers changed.');
     let pdf;
