@@ -455,3 +455,40 @@
 @media(max-width:600px){.packing-station .ps-order-tab{font-size:12px;gap:4px;padding:8px 4px}.packing-station .po-store-pickup .po-metric{padding:8px 7px}}
 
 .ps-rework-card{border:2px solid #a68ad5!important;background:#f8f3ff!important;padding:20px;margin:18px 0}.ps-rework-badge{display:inline-block;background:#694298;color:white;border-radius:20px;padding:6px 12px;font-weight:750}.ps-rework-card input,.ps-rework-card button,.ps-rework-card select{min-height:44px}.ps-rework-card header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.ps-rework-card h2{margin:0}.ps-rework-card .ps-field{margin:12px 0}
+
+/* Tablet print controls share one large, centered touch target. */
+.packing-station .ps-work-panel button.ps-print-wide,
+.packing-station .ps-packing-actions button.ps-print-wide {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+  box-sizing:border-box;
+  width:100%;
+  flex:1 1 100%;
+  min-height:60px;
+  padding:15px 18px;
+  border-radius:12px;
+  gap:10px;
+  font-size:18px;
+  font-weight:750;
+}
+.packing-station .ps-work-panel button.ps-rework-print {
+  margin:16px 0 10px;
+  background:#172536;
+  border:2px solid #172536;
+  color:#fff;
+  box-shadow:0 3px 8px #17253624;
+}
+.packing-station .ps-work-panel button.ps-rework-print:not(:disabled):hover,
+.packing-station .ps-work-panel button.ps-rework-print:not(:disabled):active {
+  background:#24518a;
+  border-color:#24518a;
+  color:#fff;
+}
+.packing-station .ps-work-panel button.ps-rework-print:disabled {
+  background:#506277;
+  border-color:#506277;
+  color:white;
+  box-shadow:none;
+}
