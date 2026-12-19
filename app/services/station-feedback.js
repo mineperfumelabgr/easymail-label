@@ -10,7 +10,7 @@ export function prepareStationVoice(){
   }catch{/* Speech is optional. */}
 }
 
-// Called synchronously on the first keypad tap. Never receives the PIN.
+// Called after the authenticated station has loaded.
 export function welcomeStation(language){
   if(welcomed||document.hidden)return;
   try{
@@ -21,7 +21,11 @@ export function welcomeStation(language){
     welcomed=true;
     speakParts(engine,[[greek?"el":"en",greek?"Καλώς ήρθες":"Welcome"]]);
   }catch{spoken=null;/* Never block PIN entry. */}
+}
+// Unlock audio during the user gesture without saying anything.
+export function unlockStationAudio(){
   try{
+    if(localStorage.getItem("mine.station.sound")==="off")return;
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
   }catch{/* The normal beep can retry later. */}
