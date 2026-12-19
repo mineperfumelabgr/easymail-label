@@ -1,4 +1,4 @@
-import {prepareStationVoice,welcomeStation,unlockStationAudio} from "../services/station-feedback";
+import {loadGreekVoice,prepareStationVoice,welcomeStation,unlockStationAudio} from "../services/station-feedback";
 import RetailSettings from "../components/RetailSettings";
 import RetailSwitch from "../components/RetailSwitch";
 import {useTranslation,useStationLanguage} from "../components/Language";
@@ -152,6 +152,7 @@ function StationPage(){
   const page=useLoaderData();
   const language=useStationLanguage();
   const navigation=useNavigation();
+  useEffect(()=>{if(language==="el"&&page.mode==="active")loadGreekVoice()},[language,page.mode]);
   const loginPending=useRef(false);
   useEffect(()=>{
     // Keep only the intent, never the PIN. A successful login redirects to the active station.

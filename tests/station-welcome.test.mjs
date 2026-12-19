@@ -54,3 +54,30 @@ test('uses first name only and greets a different operator without a reload',()=
  greet('a',' Simone Triunfo ');greet('a','Simone');greet('b','Lena');greet('a','Simone');greet('c',' ');
  assert.deepEqual(calls.map(c=>c.text),['Welcome, Simone','Welcome, Lena','Welcome, Simone','Welcome']);
 });
+
+test('Max plays Greek names and sizes only, English retains local pronunciation',()=>{
+ const {context,calls}=tablet();
+ const played=[];
+ context.localStorage.getItem=k=>k==='mine.station.greekVoice'?'max':'full';
+ context.Audio=class{
+ constructor(url){this.url=url}
+ play(){played.push(this.url);this.onended();return Promise.resolve()}
+ };
+ runInNewContext('recordings=new Map(["Σωστό","δεύτερο προϊόν","Vesèvo","50 μιλιλίτρα","second product","50 milliliters"].map(x=>[x,x]))',context);
+ context.sound("item","el",2,null,{title:'Vesevo',variantTitle:'50 ml'});
+ assert.deepEqual(played,['Σωστό','δεύτερο προϊόν','Vesèvo','50 μιλιλίτρα']);
+ context.announceProduct("en",2,{title:'Vesevo',variantTitle:'50 ml'});
+ calls[0].onend();calls[1].onend();
+ assert.deepEqual(calls.map(c=>c.lang),['en-US','it-IT','en-US']);
+ assert.equal(played.length,4);
+});
+test('unrecorded fragrance uses tablet immediately and reuses the known size',()=>{
+ const {context,calls}=tablet();
+ context.localStorage.getItem=k=>k==='mine.station.greekVoice'?'max':'full';
+ runInNewContext('recordings.set("20 μιλιλίτρα","size")',context);
+ let url;
+ context.Audio=class{constructor(path){url=path}play(){return Promise.resolve()}};
+ context.announceProduct('el',1,{title:'New perfume',variantTitle:'20ml'});
+ calls[0].onend();assert.equal(calls[1].text,'New perfume');calls[1].onend();
+ assert.equal(url,'size');
+});

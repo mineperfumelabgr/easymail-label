@@ -18,9 +18,10 @@ export function welcomeStation(language,employee){
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
     const engine=window.speechSynthesis;
-    if(!engine||spoken)return;
+    if(!engine||spoken||playing)return;
     const greek=language==="el";
     const greeting=(greek?"Καλώς ήρθες":"Welcome")+(firstName?", "+firstName:"");
+    if(greek&&maxEnabled()&&!recordings.has(greeting))recordings.set(greeting,"/packing-voice?phrase="+encodeURIComponent(greeting)+"&login="+Date.now());
     speakParts(engine,[[greek?"el":"en",greeting]]);
     lastWelcomed=operator;
   }catch{spoken=null;/* Never block PIN entry. */}
@@ -35,6 +36,7 @@ export function unlockStationAudio(){
 }
 export function stopScanVoice(){
   clearTimeout(voiceTimer);
+  if(playing){playing.pause();playing=null;}
   if(spoken){
     spoken=null;
     try{window.speechSynthesis.cancel()}catch{/* speech unavailable */}
@@ -73,9 +75,8 @@ function productSpeech(line,language){
   return parts;
 }
 
-export function announceStep(language,stage,count){
-  if(!fullGuide())return;
-  const prompts={
+function stepPrompts(count){
+  return {
     notes:["Check the order notes.","Έλεγξε τις σημειώσεις της παραγγελίας."],
     samples:["Add "+count+" samples.","Πρόσθεσε "+count+" δείγματα."],
     wishes:["Write and add the card.","Γράψε την κάρτα και βάλε την στο πακέτο."],
@@ -84,15 +85,37 @@ export function announceStep(language,stage,count){
     label:["Scan the shipping label.","Σκάναρε την ετικέτα αποστολής."],
     bag:["Scan the bag label.","Σκάναρε την ετικέτα της σακούλας."]
   };
+}
+export function announceStep(language,stage,count){
+  if(!fullGuide())return;
+  const prompts=stepPrompts(count);
   const phrase=prompts[stage]?.[language==="el"?1:0];
   if(phrase)sayResult("step",language,0,undefined,undefined,undefined,phrase);
 }
 
 function speakParts(engine,parts){
   const voices=engine.getVoices();
+  const max=parts[0]?.[0]==="el"&&maxEnabled();
+  if(max&&parts[0][1].startsWith("Σωστό. ")&&recordings.has("Σωστό")){
+    parts[0][1]=parts[0][1].slice(7);
+    parts.unshift(["el","Σωστό"]);
+  }
   function play(){
     if(!parts.length||document.hidden)return;
     const [lang,text]=parts.shift();
+    if(max&&recordings.has(text)){
+      try{
+        const clip=new Audio(recordings.get(text));
+        playing=clip;
+        clip.onended=()=>{if(playing===clip){playing=null;play()}};
+        clip.onerror=()=>{if(playing===clip){playing=null;if(!document.hidden)synthesize(lang,text)}};
+        clip.play().catch(clip.onerror);
+        return;
+      }catch{playing=null}
+    }
+    synthesize(lang,text);
+  }
+  function synthesize(lang,text){
     const u=new SpeechSynthesisUtterance(text);
     u.volume=1;
     u.lang={el:"el-GR",it:"it-IT",en:"en-US"}[lang];
@@ -177,4 +200,42 @@ export function useWork(session,paused,lines){
     return ()=>{tick();clearInterval(timer);events.forEach(e=>document.removeEventListener(e,activity,true));};
   },[session,paused,lines?.length]);
   return {wrong:()=>current.current.wrong?.(),fields:()=>current.current.fields?.()||{}};
+}
+
+export function greekName(title){return productSpeech({title},"el")[0][1]}
+export function greekPhrases(){
+ return ["Καλώς ήρθες","Σωστό","Λάθος",...["","ACS","Geniki"].map(c=>completionMessage(true,c)),
+ ...ordinals.el.slice(1).map((_,i)=>productName("el",i+1)),
+ ...[2,20,50,100,250].map(n=>n+" μιλιλίτρα"),
+ ...Object.values(stepPrompts(2)).map(p=>p[1]),...[4,6,8,10].map(n=>stepPrompts(n).samples[1])];
+}
+
+let recordings=new Map(),playing,loading;
+function maxEnabled(){return localStorage.getItem("mine.station.greekVoice")==="max"}
+export function loadGreekVoice(){
+ if(!maxEnabled()||localStorage.getItem("mine.station.sound")==="off"||loading)return;
+ const path="/packing-voice";
+ const post=phrase=>fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phrase})}).then(r=>r.json());
+ async function refresh(){
+ const {clips,auto}=await (await fetch(path)).json();
+ if(!clips)return false;
+ recordings=new Map(clips.map(([phrase,v])=>[phrase,path+"?phrase="+encodeURIComponent(phrase)+"&v="+v]));
+ const queue=[...recordings.values()];
+ async function preload(){
+ while(queue.length&&maxEnabled()){
+ const response=await fetch(queue.shift());
+ if(response.ok)await response.arrayBuffer();
+ }
+ }
+ await Promise.all([preload(),preload()]);
+ return auto;
+ }
+ loading=refresh().then(async auto=>{
+ if(!auto||!maxEnabled())return;
+ const {missing}=await post();
+ for(const phrase of missing||[]){
+ if(!maxEnabled()||!(await post(phrase)).ok)break;
+ }
+ if(missing?.length)await refresh();
+ }).catch(()=>{}).finally(()=>{loading=null});
 }
