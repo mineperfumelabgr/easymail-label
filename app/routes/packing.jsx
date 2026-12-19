@@ -1,3 +1,4 @@
+import {prepareStationVoice,welcomeStation} from "../services/station-feedback";
 import RetailSettings from "../components/RetailSettings";
 import RetailSwitch from "../components/RetailSwitch";
 import {useTranslation,useStationLanguage} from "../components/Language";
@@ -119,6 +120,7 @@ function LoginScreen({mode,deviceName}){
   useEffect(()=>{if(actionData?.error)setPin("");},[actionData]);
   function digit(value){
     if(busy||pin.length===4)return;
+    if(!pin.length)welcomeStation(el?"el":"en");
     setSaved(false);const next=pin+value;setPin(next);
     if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
   }
@@ -149,6 +151,7 @@ function StationPage(){
   const tr=useTranslation();
   const page=useLoaderData();
   useEffect(()=>{
+    if(page.mode==="pin")prepareStationVoice();
     if(page.mode==="pin"&&isAndroid()&&supported())warmPrinter().catch(()=>{});
   },[page.mode]);
   const revalidator=useRevalidator();

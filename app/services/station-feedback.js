@@ -1,6 +1,31 @@
 import {useEffect,useRef} from "react";
 let audio;
 let voiceTimer,spoken;
+let welcomed=false;
+
+// Begin loading the Android voice list before the first user gesture.
+export function prepareStationVoice(){
+  try{
+    if(localStorage.getItem("mine.station.sound")!=="off")window.speechSynthesis?.getVoices();
+  }catch{/* Speech is optional. */}
+}
+
+// Called synchronously on the first keypad tap. Never receives the PIN.
+export function welcomeStation(language){
+  if(welcomed||document.hidden)return;
+  try{
+    if(localStorage.getItem("mine.station.sound")==="off")return;
+    const engine=window.speechSynthesis;
+    if(!engine||spoken)return;
+    const greek=language==="el";
+    welcomed=true;
+    speakParts(engine,[[greek?"el":"en",greek?"Καλώς ήρθες":"Welcome"]]);
+  }catch{spoken=null;/* Never block PIN entry. */}
+  try{
+    audio??=new AudioContext();
+    if(audio.state==="suspended")audio.resume().catch(()=>{});
+  }catch{/* The normal beep can retry later. */}
+}
 export function stopScanVoice(){
   clearTimeout(voiceTimer);
   if(spoken){
