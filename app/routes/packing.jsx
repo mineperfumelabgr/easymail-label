@@ -1,4 +1,4 @@
-import {prepareStationVoice,welcomeStation} from "../services/station-feedback";
+import {prepareStationVoice,welcomeStation,unlockStationAudio} from "../services/station-feedback";
 import RetailSettings from "../components/RetailSettings";
 import RetailSwitch from "../components/RetailSwitch";
 import {useTranslation,useStationLanguage} from "../components/Language";
@@ -13,7 +13,7 @@ import {reworkAction} from '../services/packing-rework.server';
 import {packingOrder,packingLines} from "../services/packing-station.server";
 import {warmPrinter,isAndroid,supported} from "../services/bluetooth-printer.client";
 import {PrinterPanel} from "../components/PrinterPanel";
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 import {Form,data,redirect,useActionData,useLoaderData,useNavigation,useSubmit,useRevalidator} from "react-router";
 import PackingStation from "../components/PackingStation";
 import PackingOperations from "../components/PackingOperations";
@@ -120,7 +120,7 @@ function LoginScreen({mode,deviceName}){
   useEffect(()=>{if(actionData?.error)setPin("");},[actionData]);
   function digit(value){
     if(busy||pin.length===4)return;
-    if(!pin.length)welcomeStation(el?"el":"en");
+    if(!pin.length)unlockStationAudio();
     setSaved(false);const next=pin+value;setPin(next);
     if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
   }
@@ -150,6 +150,18 @@ export default function PackingWeb(){
 function StationPage(){
   const tr=useTranslation();
   const page=useLoaderData();
+  const language=useStationLanguage();
+  const navigation=useNavigation();
+  const loginPending=useRef(false);
+  useEffect(()=>{
+    // Keep only the intent, never the PIN. A successful login redirects to the active station.
+    if(navigation.state==="submitting"){
+      loginPending.current=page.mode==="pin"&&navigation.formData?.get("intent")==="login";
+    }else if(navigation.state==="idle"&&loginPending.current){
+      loginPending.current=false;
+      if(page.mode==="active")welcomeStation(language);
+    }
+  },[navigation.state,navigation.formData,page.mode,language]);
   useEffect(()=>{
     if(page.mode==="pin")prepareStationVoice();
     if(page.mode==="pin"&&isAndroid()&&supported())warmPrinter().catch(()=>{});

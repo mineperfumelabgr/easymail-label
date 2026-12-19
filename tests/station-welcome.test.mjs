@@ -30,3 +30,21 @@ test('a product interrupts the welcome without losing the language switch',()=>{
  calls[0].onend();calls[1].onend();calls[2].onend();
  assert.equal(events.length,1);assert.equal(calls[2].lang,'it-IT');assert.equal(calls[3].text,'20 μιλιλίτρα');
 });
+test('only completed PIN login can greet, never a restored session, failed PIN or settings',()=>{
+ const route=readFileSync('app/routes/packing.jsx','utf8');
+ const effect=route.split('const loginPending=useRef(false);')[1].split('useEffect(()=>{')[1].split('},[navigation.state')[0];
+ const {context,calls}=tablet();
+ context.loginPending={current:false};context.language='el';
+ const transition=(mode,state,intent)=>{
+ context.page={mode};context.navigation={state,formData:new Map([['intent',intent]])};
+ runInNewContext(effect,context);
+ };
+ context.unlockStationAudio();
+ transition('active','idle');
+ transition('pin','submitting','login');transition('pin','idle');
+ transition('pin','submitting','settings');transition('active','idle');
+ transition('pin','submitting','login');transition('pin','loading');
+ assert.equal(calls.length,0);
+ transition('active','idle');assert.equal(calls.length,1);
+ assert.equal(calls[0].text,'Καλώς ήρθες');
+});
