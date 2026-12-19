@@ -1,7 +1,7 @@
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
 import {useTranslation,useStationLanguage} from "../components/Language";
-import {sound,useWork,stopScanVoice,announceProduct,announceStep} from "../services/station-feedback";
+import {sound,useWork,stopScanVoice,announceStep} from "../services/station-feedback";
 import {pickupCode} from "../services/packing-metrics";
 import {scanLabel} from "../services/packing-station";
 import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPrinter} from "../services/bluetooth-printer.client";
@@ -182,7 +182,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const canStart=!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
-    const timer=setTimeout(()=>announceProduct(language,1,activeLine),120);
+    const timer=setTimeout(()=>sound("prompt",language,1,undefined,activeLine),0);
     return ()=>clearTimeout(timer);
   },[canStart,language,order.id,activeLine?.id]);
   const productsComplete=allVerified(lines,counts,true);
@@ -192,7 +192,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   useEffect(()=>{
     if(stage==="products"||warning||!employee)return;
     const prompt=stage==="shipping"&&order.pickup?"bag":stage;
-    const timer=setTimeout(()=>announceStep(language,prompt,samples),notice?1300:80);
+    const timer=setTimeout(()=>announceStep(language,prompt,samples),notice?850:35);
     return ()=>clearTimeout(timer);
   },[stage,language,samples,order.id,order.pickup,warning,employee?.id]);
   const complete=stage==="shipping"&&!notice?.error;
@@ -348,8 +348,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       <button className="ps-secondary" disabled={busy||sending} onClick={printPickup}>{tr("Reprint pickup label")}</button>
     </section>}
     {complete&&!pickup&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
-      <button className="ps-primary" type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
-        {busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):tr("Print voucher")}</button></div>}
+      <button className="ps-primary ps-print-wide" type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
+        <PsIcon name="print"/>{busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):tr("Print voucher")}</button></div>}
     <div className="ps-minor-actions" hidden={sending}><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{tr(" Reset scans")}</button><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
     <dialog ref={skipDialog} className="ps-skip-dialog" aria-label={tr("Skip order")} onCancel={e=>{e.preventDefault();if(!busy)setSkipOpen(false);}} onClick={e=>{if(e.target===e.currentTarget&&!busy)setSkipOpen(false);}}>
       <section className="ps-skip-modal"><div className="ps-section-heading"><h3>{tr("Skip ")}{order.name}?</h3><button type="button" className="ps-secondary ps-modal-close" aria-label={tr("Close dialog")} disabled={busy} onClick={()=>setSkipOpen(false)}>×</button></div><p>{tr("This order stays in the unfulfilled queue. ")}{order.rework?tr("The existing voucher stays linked."):order.pickup?tr("The customer will not be notified."):tr("No voucher will be created.")}</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">{tr("Remove the packed items from the packing area before continuing. Checks will be reset.")}</p>}{fetcher.data?.error&&<p role="alert" className="ps-feedback ps-error">{tr(fetcher.data.error)}</p>}<div className="ps-actions"><button type="button" className="ps-secondary" autoFocus disabled={busy} onClick={()=>setSkipOpen(false)}>{tr("Cancel")}</button><button type="button" disabled={busy} onClick={onSkip}>{busy?tr("Skipping…"):tr("Confirm skip & continue")}</button></div></section>
@@ -381,9 +381,10 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   useEffect(()=>{
     const key=[pending.id,task.language,prompt].join(":");
     if(pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
-    const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},180);
+    if(prompt==="label"&&(barcode||verified.length||pending.carrier==="Pickup"))return;
+    const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},prompt==="label"?3500:35);
     return ()=>clearTimeout(timer);
-  },[pending.id,pending.state,task.language,prompt,task.samples,scanError,busy]);
+  },[pending.id,pending.state,task.language,prompt,task.samples,scanError,busy,!!barcode,verified.length,pending.carrier]);
   useEffect(()=>stopScanVoice,[]);
   function send(intent){
     if(busy||scanError)return;
@@ -424,7 +425,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       <div className="ps-scan-card"><div className="ps-scan-title"><div className="ps-scan-icon"><PsIcon name="scan" size={24}/></div><div><h3>{tr("Scan applied label")}</h3><p>{tr("The next order opens after verification.")}</p></div></div><form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(barcode.trim())send("label");}}>
         <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} inputMode="none" disabled={busy||!!scanError} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
       </form></div></>}
-      <button type="button" className="ps-secondary" disabled={busy||printing} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
+      <button type="button" className="ps-secondary ps-print-wide ps-rework-print" disabled={busy||printing} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
 
     </>:<>
       <p className="ps-feedback" role="status">{pending.state==="issuing"?tr("Shipment request in progress or awaiting recovery."):pending.message||tr("Review the existing courier request.")}</p>
@@ -589,7 +590,7 @@ export default function PackingStation({standalone=false}){
         {choose&&selected.note&&<p style={{whiteSpace:"pre-wrap"}}>{selected.note}</p>}
         {fetcher.data?.error&&<p role="alert">{tr(fetcher.data.error)}</p>}
         {!direct&&<p>{tr("Use Chrome on the Android packing tablet.")}</p>}
-        <button type="button" className="ps-primary" disabled={busy||printing||!direct} onClick={requestPrint}>{tr(choose?"Already packed":selected.workflow==="replace"?"Print new label":"Print label")}</button>
+        <button type="button" className="ps-primary ps-print-wide ps-rework-print" disabled={busy||printing||!direct} onClick={requestPrint}><PsIcon name="print"/>{tr(busy||printing?"Please wait…":choose?"Already packed":selected.workflow==="replace"?"Print new label":selected.workflow==="reprint"?"Reprint voucher":"Print label")}</button>
         {choose&&<button type="button" className="ps-secondary" disabled={busy||printing} onClick={()=>repack(session)}>{tr("Repack order")}</button>}
       </section>:pending?<PendingLabel order={selected} task={task} direct={direct} printing={printing} key={pending.id} pending={pending} fetcher={fetcher} employee={employee.id} standalone={standalone}/>:selected?<Scanner task={task} key={session} order={selected} lines={lines} employees={employees} warning={tr(warning)} index={0} total={own.length} today={today} onSkip={skipOrder} fetcher={fetcher} employee={employee.id} onCodChange={setCodOverride}/>:null}</div>
     </div>:<section className="ps-panel ps-selection-panel" aria-label={tr("Select unfulfilled orders")}>

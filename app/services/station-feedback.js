@@ -29,7 +29,7 @@ function fullGuide(){
   try{return localStorage.getItem("mine.station.sound")==="full"}catch{return false}
 }
 
-function productSpeech(line){
+function productSpeech(line,language){
   const title=String(line.title||"").trim();
   const variant=String(line.variantTitle||"").trim();
   const size=(variant+" "+title).match(/\b(\d+)\s*ml\b/i);
@@ -37,7 +37,7 @@ function productSpeech(line){
   const key=name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
   const italian=new Map([["alleria","Allèria"],["sigpepper","Signor Pepper"],["vanigliaemu","Vaniglia e mù"],["carme","Carmè"],["vesevo","Vesèvo"]]);
   const parts=[[italian.has(key)?"it":"en",italian.get(key)||name]];
-  if(size)parts.push(["en",size[1]+" milliliters"]);
+  if(size)parts.push(language==="el"?["el",size[1]+" μιλιλίτρα"]:["en",size[1]+" milliliters"]);
   return parts;
 }
 
@@ -95,27 +95,29 @@ function sayResult(kind,language,delay,next,carrier,line,phrase){
       const text=phrase|| (kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
         next&&!wrong?result+". "+productName(language,next):result);
       const parts=[[language,text]];
-      if(line&&next&&fullGuide())parts.push(...productSpeech(line));
+      if(line&&next&&fullGuide())parts.push(...productSpeech(line,language));
       speakParts(engine,parts.filter(([,text])=>text));
     }catch{/* the visual result and beep still work */}
   },delay);
 }
 export function sound(kind,language,next,carrier,line){
-  const notes={item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
+  const notes={prompt:[820],item:[820],wrong:[215,170],last:[750,1100],label:[1050,1320],done:[660,880,1100,1320],error:[330,245,165]};
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
 
-    if(language)sayResult(kind,language,notes[kind].length*130+15,next,carrier,line);
+    const quick=kind==="prompt"||kind==="item";
+    const duration=quick ? .065 : .13;
+    if(language)sayResult(kind,language,quick?70:notes[kind].length*130+15,next,carrier,line);
     audio??=new AudioContext();
     if(audio.state==="suspended")audio.resume().catch(()=>{});
     notes[kind].forEach((hz,i)=>{
-      const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.13;
+      const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*duration;
       o.frequency.value=hz;o.connect(g);g.connect(audio.destination);
       g.gain.setValueAtTime(0,t);
       g.gain.linearRampToValueAtTime(1,t+.005);
-      g.gain.setValueAtTime(1,t+.075);
-      g.gain.linearRampToValueAtTime(0,t+.12);
-      o.start(t);o.stop(t+.13);
+      g.gain.setValueAtTime(1,t+duration*.55);
+      g.gain.linearRampToValueAtTime(0,t+duration-.005);
+      o.start(t);o.stop(t+duration);
     });
   }catch{/* visual feedback stays active */}
 }
