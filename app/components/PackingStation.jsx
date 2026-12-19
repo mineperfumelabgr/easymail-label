@@ -515,7 +515,7 @@ export default function PackingStation({standalone=false}){
     fetcher.submit({intent:"reworkCancel",stage:order.cancelStage,reworkId:order.rework,scope:own.length?"assigned":"queue",voucher:order.voucher,confirmed:"yes",cancelMode},{method:"post"});
   }
   const [repacking,repack]=useState(null);
-  const printOnly=["replace","reprint","create","return"].includes(selected?.workflow);
+  const showReworkPrint=selected?.workflow==="create"||(!pending&&["replace","reprint"].includes(selected?.workflow));
   const choose=selected?.workflow==="choice"&&!pending&&repacking!==session;
   function requestPrint(){
     fetcher.submit({intent:"reworkPrint",reworkId:selected.rework,packed:choose?"yes":"no"},{method:"post"});
@@ -582,7 +582,7 @@ export default function PackingStation({standalone=false}){
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>{tr("My queue")}</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length}{tr(" remaining · processed in order")}</p>{own.map((o,i)=><div className={"ps-queue-link "+(o.carrier==="Pickup"?"ps-queue-pickup":"")} aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{o.carrier==="Pickup"?tr("Store pickup"):o.carrier+" · "+(o.pickupDate||today)} · {i===0?tr("In progress"):tr("Queued")}</span></div>{standalone&&<QueueItems row={o} current={i===0?lines:null}/>}</div>)}
       {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
       </aside>
-      <div style={{minWidth:0}}>{selected?.rework&&<CancelRework key={selected.rework} order={selected} disabled={busy||printing} onConfirm={cancelTask}/>}{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{selected?.review?<p role="alert" className="ps-feedback ps-error">{tr(selected.waiting?"Cancelling…":"Check cancellation in Daily Labels. Do not use this label.")}</p>:printOnly||choose?<section className="ps-panel ps-work-panel">
+      <div style={{minWidth:0}}>{selected?.rework&&<CancelRework key={selected.rework} order={selected} disabled={busy||printing} onConfirm={cancelTask}/>}{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{selected?.review?<p role="alert" className="ps-feedback ps-error">{tr(selected.waiting?"Cancelling…":"Check cancellation in Daily Labels. Do not use this label.")}</p>:showReworkPrint||choose?<section className="ps-panel ps-work-panel">
         <p className="ps-eyebrow">{tr(({replace:"Replacement voucher",reprint:"Reprint voucher",create:"Shipping label",return:"Return coupon",choice:"New shipment"})[selected.workflow])}</p>
         <h2>{selected.name} · {selected.customerName||selected.recipient}</h2>
         <p>{selected.carrier} · {selected.voucher}</p>

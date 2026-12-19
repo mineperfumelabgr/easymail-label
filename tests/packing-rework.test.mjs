@@ -75,15 +75,23 @@ test('the linked voucher is rechecked at the station and cannot be replaced sile
  const s=fixture(),task=await claimed(s);s.shipments[0].status='Cancelled';s.shipments.push({id:'newer',voucher:'NEW',carrier:'ACS',status:'Issued'});await assert.rejects(reworkAction({},identity,form('reworkPrint',task)),/linked voucher changed/);assert.equal(s.reads.length,0);
 });
 test.after(async()=>{delete globalThis.__rework;await rm(dir,{recursive:true,force:true});});
-for(const workflow of ['replace','reprint','create'])test(workflow+' closes only after transfer and reuses the saved voucher on retry',async()=>{
+for(const workflow of ['replace','reprint','create'])test(workflow+' enforces the correct completion rule and reuses the saved voucher on retry',async()=>{
  const s=fixture();await queueRework({},'shop',input({workflow,items:[]}));
  const t=s.tasks[0];await reworkAction({},identity,form('reworkClaim',t));
  const run=intent=>reworkAction({},identity,form(intent,t));
  await assert.rejects(run('reworkSent'));
- assert.equal((await run('reworkPrint')).printOnly,true);
+ assert.equal((await run('reworkPrint')).printOnly,workflow==='create');
  await run('reworkError');assert.equal(t.printError,true);
  await run('reworkPrint');assert.deepEqual(s.reads,[[{orderId,shipmentId}],[{orderId,shipmentId}]]);
- await run('reworkSent');assert.equal(t.status,'completed');assert.equal(s.pending.length,0);
+ if(workflow==='create')await run('reworkSent');
+ else{
+   await assert.rejects(run('reworkSent'));
+   const scan=barcode=>reworkAction({},identity,form('reworkScan',t,{barcode}));
+   await assert.rejects(scan('OLD'),/Wrong shipping label/);
+   assert.equal(t.status,'label');assert.equal(s.pending.length,1);
+   await scan('VOUCHER');assert.equal(s.audits.at(-1).action,'completed');
+ }
+ assert.equal(t.status,'completed');assert.equal(s.pending.length,0);
 });
 test('already packed skips product checks but requires the right parcel',async()=>{
  const s=fixture(),t=await claimed(s);
@@ -162,4 +170,17 @@ test('customer returns never create a packing task',async()=>{
  await assert.rejects(queueRework({},'shop',input({workflow:'return'})),/only sent to customers/);
  assert.equal(s.tasks.length,0);
  assert.equal(s.pending.length,0);
+});
+for(const workflow of ['replace','reprint'])test(workflow+' requires each parcel exactly once across retries',async()=>{
+ const s=fixture();Object.assign(s.shipments[0],{labels:['VOUCHER','SECOND'],pieces:2});
+ await queueRework({},'shop',input({workflow,items:[]}));
+ const t=s.tasks[0],run=(intent,barcode='')=>reworkAction({},identity,form(intent,t,{barcode}));
+ await run('reworkClaim');await run('reworkPrint');
+ assert.equal((await run('reworkScan','SECOND')).completed,false);
+ await run('reworkPrint');
+ await assert.rejects(run('reworkScan','SECOND'),/already verified/);
+ await assert.rejects(run('reworkSent'));
+ assert.equal(s.pending.length,1);
+ assert.equal((await run('reworkScan','VOUCHER')).completed,true);
+ assert.equal(s.pending.length,0);assert.deepEqual(t.verified,['SECOND','VOUCHER']);
 });
