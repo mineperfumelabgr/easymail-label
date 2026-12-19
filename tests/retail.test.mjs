@@ -143,6 +143,7 @@ test("isolated shop, disabled by default, version guard, audit and only Shopify 
   const shops = {},
     events = [];
   const db = (globalThis.retailMock = {
+    retailVisibility: { updateMany: async () => ({ count: 0 }) },
     retailStock: {
       findUnique: async ({ where }) => structuredClone(shops[where.shop]),
       create: async ({ data }) => (shops[data.shop] = data),
@@ -209,4 +210,13 @@ test("isolated shop, disabled by default, version guard, audit and only Shopify 
     run({ op: "transferAll", revision: c.revision + 1 }),
     /disabled/,
   );
+});
+test("manual preparation only when barcode unavailable, with audit marker", () => {
+  const s = prep(0),
+    input = { op: "prepare", qty: 1, codes: [null], id: "v", manual: true };
+  assert.throws(() => change(s, input, false), /barcode/);
+  s.items.v.codes = [];
+  assert.throws(() => change(s, { ...input, manual: false }, false), /barcode/);
+  assert.equal(change(s, input, false).manual, true);
+  assert.equal(s.items.v.ready, 1);
 });

@@ -209,7 +209,11 @@ function Stock({ draft, employee, t, lang, title, back, close }) {
       values: Object.fromEntries(
         active.map((i) => [
           i.id,
-          mode === "full" ? 0 : data.since ? i.shelf : i.target,
+          mode === "full"
+            ? 0
+            : data.since
+              ? i.shelf
+              : Math.min(i.target, Math.max(0, i.available ?? 0)),
         ]),
       ),
     });
@@ -339,14 +343,31 @@ function Stock({ draft, employee, t, lang, title, back, close }) {
               <h2>
                 {codes.length} / {line.prepare}
               </h2>
-              {scanner}
+              {line.codes.length ? (
+                scanner
+              ) : (
+                <button
+                  disabled={codes.length >= line.prepare}
+                  onClick={() => setCodes((c) => [...c, null])}
+                >
+                  {t(
+                    "No barcode · Check and add one unit",
+                    "Χωρίς barcode · Έλεγχος και προσθήκη ενός τεμαχίου",
+                  )}
+                </button>
+              )}
               <div className="packing-station">
                 <ProductPackagingGuide line={line} scannerRef={input} />
               </div>
               <button
                 disabled={!codes.length || !!error}
                 onClick={() =>
-                  send("prepare", { id: line.id, qty: codes.length, codes })
+                  send("prepare", {
+                    id: line.id,
+                    qty: codes.length,
+                    codes,
+                    manual: !line.codes.length,
+                  })
                 }
               >
                 {t("Confirm packaging", "Επιβεβαίωση συσκευασίας")} ·{" "}

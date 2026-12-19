@@ -25,7 +25,9 @@ export function category(v) {
     return "Sample Set";
   if (/\b2\s*ml\b/i.test(v.title)) return null;
   if (/\bbody\b|after\s*shave/i.test(name)) return "Body";
-  const ml = v.title.match(/\b(20|50|100)\s*ml\b/i)?.[1];
+  const ml = (v.title === "Default Title" ? v.product.title : v.title).match(
+    /\b(20|50|100)\s*ml\b/i,
+  )?.[1];
   return ml ? ml + " ml" : "Other";
 }
 export function catalog(state, variants) {
@@ -58,7 +60,10 @@ export function catalog(state, variants) {
           ),
         ),
       ],
-      image: v.image?.url || v.product.featuredImage?.url || null,
+      image:
+        v.media?.nodes?.[0]?.preview?.image?.url ||
+        v.product.featuredMedia?.preview?.image?.url ||
+        null,
     };
   }
 }
@@ -194,7 +199,11 @@ export function change(state, input, admin, now) {
       ensure(
         Array.isArray(input.codes) &&
           input.codes.length === qty &&
-          input.codes.every((c) => item.codes.includes(c)),
+          input.codes.every((c) =>
+            item.codes.length
+              ? item.codes.includes(c)
+              : c === null && input.manual === true,
+          ),
         "barcode",
       );
       raw.ready += qty;
@@ -211,6 +220,7 @@ export function change(state, input, admin, now) {
     id,
     title: item.title + " " + item.variantTitle,
     qty,
+    manual: op === "prepare" && !item.codes.length,
     from: item.shelf,
     to: raw.shelf,
     ready: raw.ready,

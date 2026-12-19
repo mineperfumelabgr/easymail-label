@@ -203,3 +203,61 @@ body:has(.rs-dialog[open]) {
     width: 100%;
   }
 }
+.pw-card .rs-gear,
+.pw-card .rs-back,
+.rs-setting button {
+  appearance: none;
+  cursor: pointer;
+  background: #23384e;
+  border: 1px solid #536e83;
+  border-radius: 14px;
+  color: #fff;
+  min-height: 48px;
+  font: 600 16px system-ui;
+}
+.pw-card .rs-gear {
+  position: fixed;
+  right: 16px;
+  top: 14px;
+  width: 48px;
+  font-size: 26px;
+}
+.rs-setting {
+  padding: 24px;
+  border: 1px solid #547783;
+  border-radius: 20px;
+  background: #1a3041;
+}
+.rs-setting h2 {
+  margin-top: 0;
+}
+.rs-setting button {
+  margin: 20px auto;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.rs-setting button[aria-checked="true"] {
+  background: #08665d;
+}
+.rs-setting button span {
+  width: 42px;
+  border-radius: 14px;
+  background: #80909c;
+  padding: 3px;
+}
+.rs-setting button span:before {
+  display: block;
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+}
+.rs-setting button[aria-checked="true"] span {
+  background: #31af99;
+}
+.rs-setting button[aria-checked="true"] span:before {
+  margin-left: auto;
+}

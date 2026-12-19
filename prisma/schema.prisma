@@ -318,3 +318,12 @@ model RetailEvent {
   createdAt DateTime @default(now())
   @@index([shop, createdAt])
 }
+
+model RetailVisibility {
+  deviceId String @id
+  shop String
+  visible Boolean @default(false)
+  permitHash String?
+  expires DateTime?
+  managerId String?
+}

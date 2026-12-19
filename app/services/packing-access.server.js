@@ -61,7 +61,7 @@ export async function redeemPairing(raw){
   headers.append("Set-Cookie",await sessionCookie.serialize("",{maxAge:0}));
   return headers;
 }
-export async function loginPacking(request,device,pin){
+export async function checkPackingPin(device,pin){
   if(!device||!validPin(pin))return {error:"Enter your 4-digit PIN."};
   // A short per-device request pace prevents automated guessing, without a lockout.
   const now=new Date();
@@ -69,6 +69,11 @@ export async function loginPacking(request,device,pin){
   if(!attempt.count)return {error:"Try again in a moment."};
   const employee=await db.employee.findFirst({where:{shop:device.shop,packingEnabled:true,packingPinKey:pinKey(device.shop,pin)},select:{id:true,packingPinHash:true}});
   if(!employee||!verifyPinHash(device.shop,pin,employee.packingPinHash))return {error:"Incorrect PIN."};
+  return {employee,now};
+}
+export async function loginPacking(request,device,pin){
+  const {employee,now,error}=await checkPackingPin(device,pin);
+  if(error)return {error};
   const token=randomToken();
   try{
     const saved=await db.$transaction(async tx=>{

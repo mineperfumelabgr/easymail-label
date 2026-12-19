@@ -3,9 +3,9 @@ import { initial, catalog, rows, sales, change } from "./retail";
 const variants = `query RetailCatalog($after:String){
  productVariants(first:50,after:$after){
  pageInfo{hasNextPage endCursor}
- nodes{id title barcode barcodes(first:10){nodes{value}} inventoryQuantity inventoryItem{tracked}
- image{url(transform:{maxWidth:160})}
- product{status title productType isGiftCard tags main:inCollection(id:"gid://shopify/Collection/656458744156") last:inCollection(id:"gid://shopify/Collection/656458875228") featuredImage{url(transform:{maxWidth:160})}}}
+ nodes{id title barcodes(first:10){nodes{value}} inventoryQuantity inventoryItem{tracked}
+ media(first:1){nodes{preview{image{url(transform:{maxWidth:160})}}}}
+ product{status title productType isGiftCard tags main:inCollection(id:"gid://shopify/Collection/656458744156") last:inCollection(id:"gid://shopify/Collection/656458875228") featuredMedia{preview{image{url(transform:{maxWidth:160})}}}}}
  }}`;
 const orders = `query RetailSales($after:String,$q:String!){
  orders(first:10,after:$after,query:$q,sortKey:UPDATED_AT){
@@ -117,6 +117,11 @@ export async function retail(admin, shop, actor, input, manager = false) {
           .count
       )
         throw Error("stale");
+      if (op === "enable" && !enabled)
+        await tx.retailVisibility.updateMany({
+          where: { shop },
+          data: { visible: false, permitHash: null, expires: null },
+        });
       for (const e of events)
         await tx.retailEvent.create({ data: { shop, actor, ...e } });
     });

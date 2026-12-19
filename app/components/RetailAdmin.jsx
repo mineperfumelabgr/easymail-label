@@ -45,7 +45,9 @@ export default function RetailAdmin({ data, busy, error, send }) {
       </div>
       <p>
         Shared Shopify inventory · Shelf counts and targets are internal only.
-        Testers are excluded.
+        Testers are excluded. Tablet visibility is controlled separately via the
+        gear on each tablet’s PIN screen. Disabling here hides Retail Stock on
+        all tablets.
       </p>
       {busy && <p role="status">Updating…</p>}
       {error && (
@@ -179,8 +181,9 @@ export default function RetailAdmin({ data, busy, error, send }) {
         {history.map((e) => (
           <details key={e.id}>
             <summary>
-              {new Date(e.createdAt).toLocaleString()} · {e.actor} · {e.action}{" "}
-              · {e.details.title} {e.details.qty}
+              {new Date(e.createdAt).toLocaleString()} · {e.actor} · {e.action}
+              {e.details.manual ? " (manual · no barcode)" : ""} ·{" "}
+              {e.details.title} {e.details.qty}
             </summary>
             {(e.details.changes || e.details.moved || [e.details]).map(
               (v, n) => (
