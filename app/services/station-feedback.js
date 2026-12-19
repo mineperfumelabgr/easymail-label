@@ -127,17 +127,18 @@ export function useWork(session,paused,lines){
     let m={ms:0,errors:0,units:0};
     try{Object.assign(m,JSON.parse(sessionStorage.getItem(key)||"{}"));}catch{}
     if(lines?.length)m.units=lines.reduce((n,l)=>n+Number(l.quantity),0);
-    let at=Date.now(),last=at,visible=!document.hidden;
+    const inPacking=()=>!document.hidden&&!document.querySelector(".rs-dialog[open]");
+    let at=Date.now(),last=at,visible=inPacking();
     function tick(){
       const now=Date.now();
       if(visible)m.ms+=Math.max(0,Math.min(now,last+90000)-at);
-      at=now;visible=!document.hidden;
+      at=now;visible=inPacking();
       try{sessionStorage.setItem(key,JSON.stringify(m))}catch{}
     }
     function activity(){tick();last=at}
     current.current={wrong(){m.errors++;activity()},fields(){tick();return {activeMs:String(m.ms),scanErrors:String(m.errors),packedUnits:String(m.units)}}};
     const timer=setInterval(tick,5000);
-    const events=["pointerdown","keydown","visibilitychange"];
+    const events=["pointerdown","keydown","visibilitychange","retail-mode"];
     events.forEach(e=>document.addEventListener(e,activity,true));
     return ()=>{tick();clearInterval(timer);events.forEach(e=>document.removeEventListener(e,activity,true));};
   },[session,paused,lines?.length]);

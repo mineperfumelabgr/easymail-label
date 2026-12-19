@@ -301,3 +301,29 @@ model PackingRework {
   @@unique([shop, requestToken])
   @@index([shop, status, createdAt])
 }
+
+model RetailStock {
+  shop String @id
+  revision Int @default(0)
+  enabled Boolean @default(false)
+  state Json
+}
+
+model RetailEvent {
+  id String @id @default(cuid())
+  shop String
+  actor String
+  action String
+  details Json
+  createdAt DateTime @default(now())
+  @@index([shop, createdAt])
+}
+
+model RetailVisibility {
+  deviceId String @id
+  shop String
+  visible Boolean @default(false)
+  permitHash String?
+  expires DateTime?
+  managerId String?
+}

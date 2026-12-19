@@ -1,4 +1,6 @@
-import {useTranslation} from "../components/Language";
+import RetailSettings from "../components/RetailSettings";
+import RetailSwitch from "../components/RetailSwitch";
+import {useTranslation,useStationLanguage} from "../components/Language";
 import StationAdmin from "../components/StationAdmin";
 import {isManager,staffAction} from "../services/station-admin.server";
 import {performanceData} from "../services/performance.server";
@@ -111,14 +113,19 @@ function LoginScreen({mode,deviceName}){
   const navigation=useNavigation();
   const submit=useSubmit();
   const [pin,setPin]=useState("");
+  const [settings,showSettings]=useState(false),[saved,setSaved]=useState(false);
+  const el=useStationLanguage()==="el";
   const busy=navigation.state!=="idle";
   useEffect(()=>{if(actionData?.error)setPin("");},[actionData]);
   function digit(value){
     if(busy||pin.length===4)return;
-    const next=pin+value;setPin(next);
+    setSaved(false);const next=pin+value;setPin(next);
     if(next.length===4)submit({intent:"login",pin:next},{method:"post",action:"/packing"});
   }
   return <main className="pw-login"><div className="pw-card">
+    {mode==="pin"&&settings?<RetailSettings exit={ok=>{showSettings(false);setSaved(ok)}}/>:<>
+    {mode==="pin"&&<button type="button" disabled={busy} className="rs-gear" aria-label={el?"Ρυθμίσεις":"Settings"} onClick={()=>{setPin("");setSaved(false);showSettings(true)}}>⚙︎</button>}
+    {saved&&<p role="status">{el?"Οι ρυθμίσεις αποθηκεύτηκαν":"Settings saved"}</p>}
     <LanguagePicker/><div className="pw-brand"><img src="/packing-logo?v=2" width={420} height={209} alt="MINE Perfume Lab"/><span>{tr("PACKING STATION")}</span></div>
     {mode==="pair"?<>
       <h1>{tr("Authorize this tablet")}</h1><p>{tr("Open Courier App → Employees and tablets on Shopify and create a pairing code for this device.")}</p>
@@ -133,7 +140,7 @@ function LoginScreen({mode,deviceName}){
       <h1>{tr("Connection unavailable")}</h1><p>{tr("Ask your administrator to open the Courier App in Shopify, then try again.")}</p><a className="pw-retry" href="/packing">{tr("Try again")}</a><Form method="post"><input type="hidden" name="intent" value="lock"/><button type="submit">{tr("Lock station")}</button></Form>
     </>}
     {actionData?.error&&<p role="alert" className="pw-error">{tr(actionData.error)}</p>}
-  </div></main>;
+  </>}</div></main>;
 }
 export default function PackingWeb(){
   return <LanguageProvider><StationPage/></LanguageProvider>;
@@ -163,7 +170,7 @@ function StationPage(){
     return ()=>clearInterval(timer);
   },[page.mode,page.view,page.own?.length,revalidator.state,revalidator.revalidate]);
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
-  return page.mode==="active"?<><PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<>{page.employee&&<RetailSwitch key={page.employee.id} employee={page.employee.id} idle={page.view==="overview"&&!page.ownCount}/>}<PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 
