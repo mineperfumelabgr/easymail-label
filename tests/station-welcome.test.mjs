@@ -36,7 +36,7 @@ test('only completed PIN login can greet, never a restored session, failed PIN o
  const {context,calls}=tablet();
  context.loginPending={current:false};context.language='el';
  const transition=(mode,state,intent)=>{
- context.page={mode};context.navigation={state,formData:new Map([['intent',intent]])};
+ context.page={mode,employee:{id:"a",name:"Λένα"}};context.navigation={state,formData:new Map([['intent',intent]])};
  runInNewContext(effect,context);
  };
  context.unlockStationAudio();
@@ -46,5 +46,11 @@ test('only completed PIN login can greet, never a restored session, failed PIN o
  transition('pin','submitting','login');transition('pin','loading');
  assert.equal(calls.length,0);
  transition('active','idle');assert.equal(calls.length,1);
- assert.equal(calls[0].text,'Καλώς ήρθες');
+ assert.equal(calls[0].text,'Καλώς ήρθες, Λένα');
+});
+test('uses first name only and greets a different operator without a reload',()=>{
+ const {context,calls}=tablet();
+ const greet=(id,name)=>{context.welcomeStation('en',{id,name});calls.at(-1).onend()};
+ greet('a',' Simone Triunfo ');greet('a','Simone');greet('b','Lena');greet('a','Simone');greet('c',' ');
+ assert.deepEqual(calls.map(c=>c.text),['Welcome, Simone','Welcome, Lena','Welcome, Simone','Welcome']);
 });
