@@ -1,7 +1,7 @@
 import {useEffect,useRef} from "react";
 let audio;
 let voiceTimer,spoken;
-let welcomed=false;
+let lastWelcomed=null;
 
 // Begin loading the Android voice list before the first user gesture.
 export function prepareStationVoice(){
@@ -11,15 +11,18 @@ export function prepareStationVoice(){
 }
 
 // Called after the authenticated station has loaded.
-export function welcomeStation(language){
-  if(welcomed||document.hidden)return;
+export function welcomeStation(language,employee){
+  const firstName=String(employee?.name||"").trim().split(/\s+/)[0];
+  const operator=employee?.id||firstName;
+  if(lastWelcomed===operator||document.hidden)return;
   try{
     if(localStorage.getItem("mine.station.sound")==="off")return;
     const engine=window.speechSynthesis;
     if(!engine||spoken)return;
     const greek=language==="el";
-    welcomed=true;
-    speakParts(engine,[[greek?"el":"en",greek?"Καλώς ήρθες":"Welcome"]]);
+    const greeting=(greek?"Καλώς ήρθες":"Welcome")+(firstName?", "+firstName:"");
+    speakParts(engine,[[greek?"el":"en",greeting]]);
+    lastWelcomed=operator;
   }catch{spoken=null;/* Never block PIN entry. */}
 }
 // Unlock audio during the user gesture without saying anything.

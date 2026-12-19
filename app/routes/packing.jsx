@@ -159,9 +159,9 @@ function StationPage(){
       loginPending.current=page.mode==="pin"&&navigation.formData?.get("intent")==="login";
     }else if(navigation.state==="idle"&&loginPending.current){
       loginPending.current=false;
-      if(page.mode==="active")welcomeStation(language);
+      if(page.mode==="active")welcomeStation(language,page.employee);
     }
-  },[navigation.state,navigation.formData,page.mode,language]);
+  },[navigation.state,navigation.formData,page.mode,language,page.employee]);
   useEffect(()=>{
     if(page.mode==="pin")prepareStationVoice();
     if(page.mode==="pin"&&isAndroid()&&supported())warmPrinter().catch(()=>{});
