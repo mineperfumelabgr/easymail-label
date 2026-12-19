@@ -1,3 +1,4 @@
+import RetailSwitch from "../components/RetailSwitch";
 import {useTranslation} from "../components/Language";
 import StationAdmin from "../components/StationAdmin";
 import {isManager,staffAction} from "../services/station-admin.server";
@@ -163,7 +164,7 @@ function StationPage(){
     return ()=>clearInterval(timer);
   },[page.mode,page.view,page.own?.length,revalidator.state,revalidator.revalidate]);
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
-  return page.mode==="active"?<><PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<>{page.employee&&<RetailSwitch key={page.employee.id} employee={page.employee.id} idle={page.view==="overview"&&!page.ownCount}/>}<PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 
