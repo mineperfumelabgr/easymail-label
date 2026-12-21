@@ -91,3 +91,20 @@ test('retail announces ordinals only for a multi-product batch',()=>{
    assert.equal(calls[0].text,expected);
  }
 });
+test('online and retail name the body variant before the localized size',()=>{
+ for(const [type,ml] of [['Body Oil',100],['Body Lotion',250],['Body Wash',250]]){
+  const line={title:'PIPPI- BODY COLLECTION',variantTitle:type.toUpperCase()+' '+ml+'ml'};
+  const {context,calls}=tablet();
+  context.sound('prompt','en',1,undefined,line);
+  for(const u of calls)u.onend();
+  assert.deepEqual(calls.map(u=>u.text),['first product','PIPPI',type,ml+' milliliters']);
+  assert.ok(context.greekPhrases().includes(type));
+  const greek=tablet(),played=[];
+  greek.context.localStorage.getItem=k=>k==='mine.station.greekVoice'?'max':'full';
+  greek.context.clips=['PIPPI',type,ml+' μιλιλίτρα'];
+  runInNewContext('recordings=new Map(clips.map(x=>[x,x]))',greek.context);
+  greek.context.Audio=class{constructor(url){this.url=url}play(){played.push(this.url);this.onended();return Promise.resolve()}};
+  greek.context.announceProduct('el',1,line,1);
+  assert.deepEqual(played,greek.context.clips);
+ }
+});
