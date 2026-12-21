@@ -55,8 +55,8 @@ function productName(language,n){
   const ordinal=words[n]||(units?decade+" "+words[units]:greek?decade:decade.slice(0,-1)+"ieth");
   return ordinal+(greek?" προϊόν":" product");
 }
-export function announceProduct(language,n,line){
-  sayResult("prompt",language,0,n,undefined,line);
+export function announceProduct(language,n,line,total){
+  sayResult(total===1?"single":"prompt",language,0,n,undefined,line);
 }
 
 function fullGuide(){
@@ -93,9 +93,9 @@ export function announceStep(language,stage,count){
   if(phrase)sayResult("step",language,0,undefined,undefined,undefined,phrase);
 }
 
-function speakParts(engine,parts){
+function speakParts(engine,parts,language=parts[0]?.[0]){
   const voices=engine.getVoices();
-  const max=parts[0]?.[0]==="el"&&maxEnabled();
+  const max=language==="el"&&maxEnabled();
   if(max&&parts[0][1].startsWith("Σωστό. ")&&recordings.has("Σωστό")){
     parts[0][1]=parts[0][1].slice(7);
     parts.unshift(["el","Σωστό"]);
@@ -145,6 +145,10 @@ function sayResult(kind,language,delay,next,carrier,line,phrase){
       if(document.hidden||localStorage.getItem("mine.station.sound")==="off")return;
       const engine=window.speechSynthesis;
       if(!engine)return;
+      if(kind==="single"){
+        if(fullGuide())speakParts(engine,productSpeech(line,language),language);
+        return;
+      }
       const wrong=kind==="wrong",greek=language==="el";
       const result=greek?(wrong?"Λάθος":"Σωστό"):(wrong?"Wrong":"Correct");
       const text=phrase|| (kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
