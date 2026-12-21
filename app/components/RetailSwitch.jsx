@@ -1,3 +1,4 @@
+import { retailList } from "../services/retail";
 import { useState, useEffect, useRef } from "react";
 import { useStationLanguage } from "./Language";
 import { ProductPackagingGuide } from "./ProductPackagingGuide";
@@ -120,6 +121,32 @@ export default function RetailStock({ employee, manager }) {
       ? { settings: t("Stock targets", "Ρυθμίσεις αποθέματος") }
       : {}),
   };
+  const descriptions = {
+    prepare: t(
+      "Missing units available upstairs now.",
+      "Τεμάχια που λείπουν και είναι διαθέσιμα επάνω.",
+    ),
+    ready: t(
+      "Packed upstairs. Confirm transfer once on the shelf.",
+      "Συσκευασμένα επάνω. Επιβεβαιώστε μόλις μπουν στο ράφι.",
+    ),
+    shelf: t(
+      "Units currently on store shelves.",
+      "Τεμάχια που βρίσκονται στα ράφια του καταστήματος.",
+    ),
+    waiting: t(
+      "Missing units without confirmed stock upstairs.",
+      "Τεμάχια που λείπουν χωρίς επιβεβαιωμένο απόθεμα επάνω.",
+    ),
+    count: t(
+      "Count all units or correct saved quantities.",
+      "Πλήρης απογραφή ή διόρθωση ποσοτήτων.",
+    ),
+    settings: t(
+      "Set shelf quantities by group or product.",
+      "Ορίστε ποσότητες ανά ομάδα ή προϊόν.",
+    ),
+  };
   const route = location.hash.slice(1);
   const tab = Object.hasOwn(labels, route)
     ? route
@@ -151,8 +178,8 @@ export default function RetailStock({ employee, manager }) {
       setDraft(JSON.parse(sessionStorage.getItem(storeKey)));
     } catch {}
   }, [employee]);
-  function updateCount(values) {
-    const next = values ? { snapshot, values } : null;
+  function updateCount(values, correction = count?.correction || false) {
+    const next = values ? { snapshot, values, correction } : null;
     setCount(next);
     setDraft(next);
     storeDraft(next);
@@ -344,30 +371,33 @@ export default function RetailStock({ employee, manager }) {
         <strong>{name(i)}</strong>
         <small>
           {labels.shelf} {i.shelf} / {i.target} · {t("Upstairs", "Επάνω")}{" "}
-          {i.free}
+          {i.available == null ? t("Unknown", "Άγνωστο") : i.free}
+          {tab === "waiting" && i.prepare > 0 && (
+            <>
+              {" "}
+              · {t("Can prepare now", "Διαθέσιμα για προετοιμασία")} {i.prepare}
+            </>
+          )}
         </small>
       </div>
     </div>
   );
-  const filtered = items.filter(
-    (i) =>
-      (tab === "count"
-        ? i.target > 0
-        : tab === "settings"
-          ? true
-          : tab === "shelf"
-            ? i.target || i.shelf
-            : i[tab] > 0) &&
-      (!group || group === i.group) &&
-      [i.title, i.variantTitle, ...i.codes]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.trim().toLowerCase()),
-  );
+  const filtered = retailList(items, tab, group, q);
+  const groups = ["20 ml", "50 ml", "100 ml", "Sample Set", "Body"];
+  if (
+    group === "Other" ||
+    (tab !== "settings" && retailList(items, tab, "Other").length)
+  )
+    groups.push("Other");
   const selected = items.filter((i) => i.prepare && picked.includes(i.id));
   const all =
     filtered.length > 0 && filtered.every((i) => picked.includes(i.id));
-  const groupName = (k) => (k === "Other" ? t("Other", "Άλλα") : k);
+  const groupName = (k) =>
+    k === "Body"
+      ? "Body Collection"
+      : k === "Other"
+        ? t("Extra products", "Επιπλέον προϊόντα")
+        : k;
   function beginCount(existing) {
     if (
       draft &&
@@ -377,6 +407,7 @@ export default function RetailStock({ employee, manager }) {
     setLast("");
     updateCount(
       Object.fromEntries(active.map((i) => [i.id, existing ? i.shelf : 0])),
+      existing,
     );
   }
   function start(ids) {
@@ -461,6 +492,9 @@ export default function RetailStock({ employee, manager }) {
           )
         )}
       </div>
+      {["prepare", "ready", "waiting", "shelf"].includes(tab) && !line && (
+        <p>{descriptions[tab]}</p>
+      )}
       {error && (
         <div role="alert" className="ps-feedback ps-error">
           {error} {(line || counting) && refresh}
@@ -495,7 +529,10 @@ export default function RetailStock({ employee, manager }) {
                       go(key);
                     }}
                   >
-                    <span>{title}</span>
+                    <span>
+                      {title}
+                      <small>{descriptions[key]}</small>
+                    </span>
                     <b>
                       {["count", "settings"].includes(key) ? "→" : sum(key)}
                     </b>
@@ -602,19 +639,33 @@ export default function RetailStock({ employee, manager }) {
                 disabled={!active.length}
                 onClick={() => beginCount(false)}
               >
-                {t("Start count from zero", "Έναρξη απογραφής από το μηδέν")}
+                {t("Full stock count", "Πλήρης απογραφή")}
               </button>
+              <p>
+                {t(
+                  "Only the draft starts at zero. Count every shelf. After final confirmation, uncounted products will be saved as zero.",
+                  "Μόνο το πρόχειρο ξεκινά από το μηδέν. Μετρήστε όλα τα ράφια. Με την τελική επιβεβαίωση, όσα προϊόντα δεν μετρήθηκαν θα μηδενιστούν.",
+                )}
+              </p>
               {data.since && (
-                <button
-                  className="ps-secondary"
-                  disabled={!active.length}
-                  onClick={() => beginCount(true)}
-                >
-                  {t(
-                    "Load shelf quantities for corrections · scans add one",
-                    "Φόρτωση ποσοτήτων για διόρθωση · κάθε σάρωση προσθέτει ένα",
-                  )}
-                </button>
+                <>
+                  <button
+                    className="ps-secondary"
+                    disabled={!active.length}
+                    onClick={() => beginCount(true)}
+                  >
+                    {t(
+                      "Correct saved quantities",
+                      "Διόρθωση αποθηκευμένων ποσοτήτων",
+                    )}
+                  </button>
+                  <p>
+                    {t(
+                      "Start with saved quantities. Each scan adds one. Use − to remove a unit. Untouched quantities stay the same.",
+                      "Ξεκινήστε με τις αποθηκευμένες ποσότητες. Κάθε σάρωση προσθέτει ένα τεμάχιο. Με το − αφαιρείτε ένα. Οι υπόλοιπες ποσότητες παραμένουν ίδιες.",
+                    )}
+                  </p>
+                </>
               )}
             </>
           ) : (
@@ -629,23 +680,53 @@ export default function RetailStock({ employee, manager }) {
                     )}
                   </p>
                   <div className="store-groups">
-                    {Object.entries(data.groups).map(([id, value]) => (
-                      <Target
-                        key={id}
-                        label={groupName(id)}
-                        value={value}
-                        t={t}
-                        save={(qty) => send("group", { id, qty })}
-                      />
-                    ))}
+                    {Object.entries(data.groups)
+                      .filter(([id, value]) => id !== "Other" || value > 0)
+                      .map(([id, value]) => (
+                        <Target
+                          key={id}
+                          label={groupName(id)}
+                          value={value}
+                          t={t}
+                          save={(qty) => send("group", { id, qty })}
+                        />
+                      ))}
                   </div>
                   <h3>{t("Individual products", "Ανά προϊόν")}</h3>
+                  {items.some((i) => i.group === "Other") && (
+                    <div className="store-extras">
+                      <button
+                        className="ps-secondary"
+                        onClick={() => {
+                          setQ("");
+                          setGroup(group === "Other" ? "" : "Other");
+                        }}
+                      >
+                        {group === "Other"
+                          ? t("Show all", "Εμφάνιση όλων")
+                          : t("View extra products", "Επιπλέον προϊόντα")}{" "}
+                        · {items.filter((i) => i.group === "Other").length}
+                      </button>
+                      <small>
+                        {t(
+                          "Outside the five standard groups. Set a target per product only if needed.",
+                          "Εκτός των πέντε βασικών ομάδων. Ορίστε στόχο ανά προϊόν μόνο αν χρειάζεται.",
+                        )}
+                      </small>
+                    </div>
+                  )}
                 </>
               )}
               {counting && (
                 <div className="store-count" data-review={review}>
                   <strong>
-                    {t("Counted units", "Καταμετρημένα τεμάχια")} · {countTotal}
+                    {count.correction
+                      ? t("Correction · units", "Διόρθωση · τεμάχια")
+                      : t(
+                          "Full count · units",
+                          "Πλήρης απογραφή · τεμάχια",
+                        )}{" "}
+                    · {countTotal}
                   </strong>
                   {!review ? (
                     <>
@@ -690,26 +771,30 @@ export default function RetailStock({ employee, manager }) {
                       <p>
                         {changes.length} {t("changes", "αλλαγές")} ·{" "}
                         {changes.filter((i) => !count.values[i.id]).length}{" "}
-                        {t(
-                          "will be set to zero. This replaces the full shelf count.",
-                          "θα μηδενιστούν. Θα αντικατασταθεί ολόκληρη η απογραφή.",
-                        )}
+                        {t("will be set to zero.", "θα μηδενιστούν.")}
                       </p>
                       <button
                         className="store-primary"
                         onClick={() => {
                           if (
                             confirm(
-                              t(
-                                "Replace all shelf quantities, including unscanned products at zero?",
-                                "Αντικατάσταση όλων των ποσοτήτων; Τα προϊόντα που δεν μετρήθηκαν θα μηδενιστούν.",
-                              ),
+                              count.correction
+                                ? t(
+                                    "Save the reviewed changes?",
+                                    "Αποθήκευση των αλλαγών;",
+                                  )
+                                : t(
+                                    "Replace all shelf quantities? Products not counted will be saved as zero.",
+                                    "Αντικατάσταση όλων των ποσοτήτων; Τα προϊόντα που δεν μετρήθηκαν θα μηδενιστούν.",
+                                  ),
                             )
                           )
                             send("count", { counts: count.values });
                         }}
                       >
-                        {t("Confirm full count", "Επιβεβαίωση απογραφής")}
+                        {count.correction
+                          ? t("Save corrections", "Αποθήκευση διορθώσεων")
+                          : t("Confirm full count", "Επιβεβαίωση απογραφής")}
                       </button>
                     </>
                   )}
@@ -723,20 +808,23 @@ export default function RetailStock({ employee, manager }) {
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                   />
-                  <select
-                    aria-label={t("Group", "Ομάδα")}
-                    value={group}
-                    onChange={(e) => setGroup(e.target.value)}
+                  <div
+                    className="store-tabs"
+                    role="group"
+                    aria-label={t("Filter by group", "Φίλτρο ομάδας")}
                   >
-                    <option value="">
-                      {t("All groups", "Όλες οι ομάδες")}
-                    </option>
-                    {Object.keys(data.groups).map((k) => (
-                      <option key={k} value={k}>
-                        {groupName(k)}
-                      </option>
+                    {["", ...groups].map((k) => (
+                      <button
+                        type="button"
+                        className="ps-secondary"
+                        key={k}
+                        aria-pressed={group === k}
+                        onClick={() => setGroup(k)}
+                      >
+                        {k ? groupName(k) : t("All", "Όλα")}
+                      </button>
                     ))}
-                  </select>
+                  </div>
                 </div>
               )}
               {tab === "prepare" && (
