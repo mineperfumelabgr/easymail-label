@@ -321,23 +321,21 @@ export default function ProductLabels() {
               disabled={!v.file || busy}
               onClick={() => view(v)}
             >
-              <strong>{v.name}</strong>
-              <small>
-                {[
-                  v.size,
-                  v.sku && "SKU " + v.sku,
-                  v.file ? (el ? "Προεπισκόπηση" : "Preview") : "—",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
+              <span className="pl-thumb" aria-hidden="true">
+                {v.image && <img key={v.image} src={v.image} alt="" loading="lazy" decoding="async" onError={e=>{e.currentTarget.hidden=true}} />}
+              </span>
+              <span className="pl-details">
+                <strong>{v.name}</strong>
+                <small>{[v.sku && "SKU " + v.sku, v.file ? (el ? "Προεπισκόπηση" : "Preview") : (el ? "Χωρίς PDF" : "Missing PDF")].filter(Boolean).join(" · ")}</small>
+              </span>
+              {v.size && <span className="pl-variant">{v.size.replace(/(\d)\s*ml\b/gi,"$1 ml")}</span>}
             </button>
             {v.file && (
               <>
                 <div className="pl-step">
                   <button
                     disabled={busy || !n}
-                    aria-label={"− " + v.name}
+                    aria-label={"− " + title(v)}
                     onClick={() => set({ ...counts, [v.id]: n - 1 })}
                   >
                     −
@@ -345,7 +343,7 @@ export default function ProductLabels() {
                   <b>{n}</b>
                   <button
                     disabled={busy || total >= MAX_BATCH}
-                    aria-label={"+ " + v.name}
+                    aria-label={"+ " + title(v)}
                     onClick={() => set({ ...counts, [v.id]: n + 1 })}
                   >
                     +
