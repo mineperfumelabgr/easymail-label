@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   initial,
+  retailList,
   catalog,
   category,
   change,
@@ -219,4 +220,48 @@ test("manual preparation only when barcode unavailable, with audit marker", () =
   assert.throws(() => change(s, { ...input, manual: false }, false), /barcode/);
   assert.equal(change(s, input, false).manual, true);
   assert.equal(s.items.v.ready, 1);
+});
+test("shelf filters show physical units only, while counts retain empty targets", () => {
+  const items = [
+    {
+      title: "Lime",
+      variantTitle: "20ml",
+      group: "20 ml",
+      target: 2,
+      shelf: 0,
+      codes: ["123"],
+    },
+    {
+      title: "Lime",
+      variantTitle: "50ml",
+      group: "50 ml",
+      target: 2,
+      shelf: 1,
+      codes: ["456"],
+    },
+    { title: "Bag", group: "Other", target: 0, shelf: 1, codes: [] },
+  ];
+  assert.deepEqual(retailList(items, "shelf"), items.slice(1));
+  assert.deepEqual(retailList(items, "shelf", "50 ml", " LIME "), [items[1]]);
+  assert.deepEqual(retailList(items, "shelf", "20 ml"), []);
+  assert.deepEqual(retailList(items, "count"), items.slice(0, 2));
+  assert.deepEqual(retailList(items, "settings", "Other"), [items[2]]);
+});
+test("a missing pair with one available unit splits across prepare and waiting", () => {
+  const state = prep(0);
+  state.items.v.available = 1;
+  const before = rows(state);
+  for (const key of ["prepare", "waiting"])
+    assert.equal(retailList(before, key, "50 ml", "abc")[0][key], 1);
+  change(
+    state,
+    { op: "prepare", id: "v", qty: 1, codes: ["abc"] },
+    false,
+    first,
+  );
+  assert.equal(rows(state)[0].ready, 1);
+  assert.equal(retailList(rows(state), "shelf").length, 0);
+  change(state, { op: "transfer", id: "v", qty: 1 }, false, first);
+  assert.equal(rows(state)[0].shelf, 1);
+  assert.equal(rows(state)[0].waiting, 1);
 });

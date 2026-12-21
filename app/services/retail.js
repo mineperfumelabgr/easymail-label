@@ -226,3 +226,16 @@ export function change(state, input, admin, now) {
     ready: raw.ready,
   };
 }
+
+export function retailList(items, tab, group = "", query = "") {
+  const needle = query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (tab === "count" ? !item.target : tab !== "settings" && !(item[tab] > 0))
+      return false;
+    if (group && group !== item.group) return false;
+    return [item.title, item.variantTitle, ...item.codes]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  });
+}
