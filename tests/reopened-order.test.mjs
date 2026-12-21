@@ -216,3 +216,19 @@ for (const carrier of ["Geniki", "ACS"])
         assert.equal(issues, mode === "new" ? 1 : 0);
       },
     );
+
+test("label scan submits only the new fulfillment group and keeps changed quantities blocked",async()=>{
+ const {currentGroups}=await import("../app/services/packing-station.js");
+ const source=readFileSync("app/services/packing-fulfillment.server.js","utf8");
+ const group=(id,status)=>({id,status,lineItems:{pageInfo:{},nodes:[{id:id+"item",remainingQuantity:1}]}});
+ const order={fulfillments:[{status:"CANCELLED",trackingInfo:[{number:"123"}]}],fulfillmentOrders:{pageInfo:{},nodes:[group("old","CLOSED"),group("new","OPEN")]}};
+ const row={status:"Packing verification pending",carrier:"Geniki",voucher:"456",fulfillmentPlan:[{fulfillmentOrderId:"new",fulfillmentOrderLineItems:[{id:"newitem",quantity:1}]}]};
+ let sent;
+ const ctx={currentGroups,db:{courierShipment:{updateMany:()=>({count:1})}},adminGraphql:async(a,b,{input})=>{sent=input;return {data:{fulfillmentCreate:{fulfillment:{id:"ok"}}}}}};
+ runInNewContext(source.slice(source.indexOf("export const WAIT")).replaceAll("export ",""),ctx);
+ await ctx.finishShipment({},row,order,["456"]);
+ assert.deepEqual(sent.lineItemsByFulfillmentOrder,row.fulfillmentPlan);
+ assert.deepEqual(sent.trackingInfo.numbers,["456"]);
+ order.fulfillmentOrders.nodes[1].lineItems.nodes[0].remainingQuantity=2;
+ await assert.rejects(ctx.finishShipment({},row,order,["456"]),/Order or voucher changed/);
+});

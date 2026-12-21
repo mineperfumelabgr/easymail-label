@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useStationLanguage, useTranslation } from "./Language";
 
 export default function AssignmentDialog({ result, close, submit }) {
@@ -15,93 +16,131 @@ export default function AssignmentDialog({ result, close, submit }) {
   const title = conflicts.length
     ? el
       ? "Υπάρχει ήδη ετικέτα"
-      : "Shipping label already exists"
+      : "Existing shipping label"
     : el
       ? "Η ανάθεση δεν ολοκληρώθηκε"
       : "Assignment unsuccessful";
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <dialog
       ref={ref}
-      aria-label={title}
-      onCancel={close}
       className="ps-assignment-dialog"
+      aria-labelledby="assignment-title"
+      lang={el ? "el" : "en"}
+      onCancel={close}
     >
-      <h2>{title}</h2>
-      {result.error && <p role="alert">{tr(result.error)}</p>}
-      {conflicts.length > 0 && (
-        <p>
-          {el
-            ? "Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση. Η προηγούμενη δεν ακυρώνεται."
-            : "A new voucher is issued only when you press Print. The previous voucher is not cancelled."}
-        </p>
-      )}
-      {conflicts.map((c) => (
-        <fieldset key={c.orderId}>
-          <legend>
-            {c.name} · {c.carrier} · {c.voucher}
-          </legend>
-          <small>
-            {[
-              c.pickupDate,
-              c.pieces +
-                " " +
-                (el
-                  ? c.pieces === 1
-                    ? "δέμα"
-                    : "δέματα"
-                  : c.pieces === 1
-                    ? "parcel"
-                    : "parcels"),
-              c.cod != null ? "COD €" + c.cod : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </small>
-          {!c.canReuse && (
-            <p role="status">
-              {c.status} ·{" "}
-              {el
-                ? "Η παλιά ετικέτα δεν μπορεί να χρησιμοποιηθεί ξανά."
-                : "The old label cannot be reused."}
-            </p>
-          )}
-          {[
-            [
-              "reuse",
-              el
-                ? "Επανεκτύπωση υπάρχουσας ετικέτας"
-                : "Reprint existing label",
-            ],
+      <header>
+        <h2 id="assignment-title">{title}</h2>
+        {!!conflicts.length && (
+          <p>
+            {el
+              ? "Διάλεξε τι θα γίνει για κάθε παραγγελία."
+              : "Choose an action for each order."}
+          </p>
+        )}
+      </header>
+      <div className="pa-scroll">
+        {result.error && <p role="alert">{tr(result.error)}</p>}
+        {conflicts.map((c) => {
+          const options = [
+            ...(c.canReuse
+              ? [
+                  [
+                    "reuse",
+                    el ? "Επανεκτύπωση" : "Reprint label",
+                    el
+                      ? "Χρήση της ίδιας ετικέτας."
+                      : "Use the same tracking number.",
+                  ],
+                ]
+              : []),
             [
               "new",
+              el ? "Νέα ετικέτα" : "New label",
               el
-                ? "Νέα ετικέτα κατά την εκτύπωση"
-                : "New voucher at print time",
+                ? "Θα εκδοθεί στην εκτύπωση, χωρίς ακύρωση της παλιάς."
+                : "Issued at print time. The old label is not cancelled.",
             ],
-            ["skip", el ? "Εξαίρεση από την ουρά" : "Leave out of queue"],
-          ].map(([mode, label]) => (
-            <label key={mode}>
-              <input
-                type="radio"
-                name={c.orderId}
-                disabled={mode === "reuse" && !c.canReuse}
-                checked={answers[c.orderId]?.mode === mode}
-                onChange={() =>
-                  set({ ...answers, [c.orderId]: { ...c, mode } })
-                }
-              />
-              {label}
-            </label>
-          ))}
-        </fieldset>
-      ))}
+            [
+              "skip",
+              el ? "Παράλειψη" : "Skip order",
+              el
+                ? "Η παραγγελία μένει εκτός ουράς."
+                : "Keep this order out of the queue.",
+            ],
+          ];
+          return (
+            <section key={c.orderId} aria-label={c.name}>
+              <div className="pa-id">
+                <strong>{c.name}</strong>
+                <span>{c.carrier}</span>
+              </div>
+              <p>
+                {el ? "Προηγούμενη ετικέτα" : "Previous label"} · {c.voucher}
+              </p>
+              <p>
+                {[
+                  c.pickupDate,
+                  c.pieces +
+                    " " +
+                    (el
+                      ? c.pieces === 1
+                        ? "δέμα"
+                        : "δέματα"
+                      : c.pieces === 1
+                        ? "parcel"
+                        : "parcels"),
+                  c.cod != null ? "COD €" + c.cod : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              {!c.canReuse && (
+                <p className="pa-alert">
+                  {/return/i.test(c.status)
+                    ? el
+                      ? "Επιστροφή στον αποστολέα. "
+                      : "Returned to sender. "
+                    : ""}
+                  {el
+                    ? "Η παλιά ετικέτα δεν μπορεί να χρησιμοποιηθεί ξανά."
+                    : "The old label cannot be reused."}
+                </p>
+              )}
+              {options.map(([mode, label, hint]) => (
+                <label
+                  key={mode}
+                  className={
+                    answers[c.orderId]?.mode === mode ? "pa-picked" : ""
+                  }
+                >
+                  <input
+                    type="radio"
+                    name={c.orderId}
+                    value={mode}
+                    checked={answers[c.orderId]?.mode === mode}
+                    onChange={() =>
+                      set((prev) => ({ ...prev, [c.orderId]: { ...c, mode } }))
+                    }
+                  />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </span>
+                </label>
+              ))}
+            </section>
+          );
+        })}
+      </div>
       <footer>
-        <button className="ps-secondary" onClick={close}>
+        <button type="button" onClick={close}>
           {el ? "Πίσω" : "Back"}
         </button>
         {!!conflicts.length && (
           <button
-            className="ps-primary"
+            type="button"
+            className="pa-continue"
             disabled={conflicts.some((c) => !answers[c.orderId])}
             onClick={() => submit(answers)}
           >
@@ -109,6 +148,7 @@ export default function AssignmentDialog({ result, close, submit }) {
           </button>
         )}
       </footer>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

@@ -125,3 +125,14 @@ test("thumbnails show up to four order lines and a more indicator",()=>{
   assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,4)}}).more,false);
   assert.equal(orderThumbnails({lineItems:{nodes:nodes.slice(0,4),pageInfo:{hasNextPage:true}}}).more,true);
 });
+
+test("reopened shipment packs only the open group even when the closed copy still has a positive balance",()=>{
+  const past=group([line("previous",1)],{status:"CLOSED"});
+  const cancelled=group([line("cancelled",1)],{status:"CANCELLED"});
+  const active=group([line("current",1)]);
+  const result=remainingLines(order([past,cancelled,active]));
+  assert.equal(result.length,1);
+  assert.equal(result[0].quantity,1);
+  assert.throws(()=>remainingLines(order([past,cancelled])),/Review fulfillment/);
+  assert.throws(()=>remainingLines(order([past,active,group([line("held",1)],{status:"ON_HOLD"})])),/Review fulfillment/);
+});

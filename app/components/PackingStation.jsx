@@ -329,7 +329,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{tr("Package scented & flyer added")}</button>
     </section>}
     {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
-    {order.voucherChoice&&<p className="ps-feedback"><strong>{order.voucherChoice.mode==="reuse"?tr("Reprint voucher"):tr("Print new label")}</strong> · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</p>}
+    {order.voucherChoice&&<p className="ps-feedback ps-info" role="status">{order.voucherChoice.mode==="reuse"?<strong>{tr("Reprint voucher")} · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</strong>:<strong>{language==="el"?"Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση.":"A new label will be issued when you press Print."}</strong>}</p>}
     {!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
       <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>{tr("Shipping settings")}</strong><small>{shipping.carrier||tr("Choose courier")} · {shipping.pickupDate} · {codEnabled?tr("COD €")+shipping.amount:tr("No collection")} · {shipping.pieces}{tr(" parcel(s)")}</small></span><span className="ps-touch-expand" aria-hidden="true"></span></summary>
       <div className="ps-option-grid">

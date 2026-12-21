@@ -1,3 +1,4 @@
+import {currentGroups} from "./packing-station";
 import db from "../db.server";
 import {adminGraphql,buildAcsTrackingPayload} from "./acs-create-label.server";
 
@@ -21,8 +22,9 @@ export async function finishShipment(admin,row,order,labels){
   }
   if(row.status!==WAIT||row.fulfillmentId)throw new Error("Check fulfillment in Shopify before retrying. Do not issue another voucher.");
   const groups=order.fulfillmentOrders;
-  const plan=groups.nodes.map(g=>({fulfillmentOrderId:g.id,fulfillmentOrderLineItems:g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>({id:i.id,quantity:i.remainingQuantity}))}));
-  if(groups.pageInfo.hasNextPage||groups.nodes.some((g,i)=>g.lineItems.pageInfo.hasNextPage||(plan[i].fulfillmentOrderLineItems.length&&!["OPEN","IN_PROGRESS"].includes(g.status)))||
+  const current=currentGroups(groups);
+  const plan=current.map(g=>({fulfillmentOrderId:g.id,fulfillmentOrderLineItems:g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>({id:i.id,quantity:i.remainingQuantity}))}));
+  if(groups.pageInfo.hasNextPage||current.some((g,i)=>g.lineItems.pageInfo.hasNextPage||(plan[i].fulfillmentOrderLineItems.length&&!["OPEN","IN_PROGRESS"].includes(g.status)))||
     !row.fulfillmentPlan?.length||planKey(plan)!==planKey(row.fulfillmentPlan)||
     (row.carrier==="ACS"&&order.acs?.value!==row.voucher))throw new Error("Order or voucher changed. Review in Shopify.");
   const claim=await db.courierShipment.updateMany({where:{...where,status:WAIT,fulfillmentId:null},data:{status:SENDING}});

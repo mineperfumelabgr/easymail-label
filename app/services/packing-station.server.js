@@ -9,7 +9,7 @@ import {batchPickupDate} from "./batch-pickup-date";
 import {genikiLive,genikiSandbox,isCourierTestShop} from "./geniki.server";
 import {extractPdfBytesFromAcsResponse,printAcsVoucher} from "./acs.server";
 import {isPosOrder,isStorePickup} from "./order-display";
-import {remainingLines,verifyPackingChecks,giftSampleCount,scanLabel,scanCode,PICKUP,packingDelivery,readyPickupGroups} from "./packing-station";
+import {currentGroups,remainingLines,verifyPackingChecks,giftSampleCount,scanLabel,scanCode,PICKUP,packingDelivery,readyPickupGroups} from "./packing-station";
 import {PDFDocument} from "pdf-lib";
 
 export const packingToday=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Athens",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -22,7 +22,7 @@ export async function packingOrder(admin,id,{allowPickup=false}={}){
 }
 
 export async function packingLines(admin,order,{guides=false,pickup=false}={}){
-  const ids=[...new Set(order.fulfillmentOrders.nodes.flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
+  const ids=[...new Set(currentGroups(order.fulfillmentOrders).flatMap(g=>g.lineItems.nodes.filter(i=>i.remainingQuantity>0).map(i=>i.lineItem.variant?.id)).filter(Boolean))];
   const byId=new Map();
   for(let i=0;i<ids.length;i+=25){
     const variables={ids:ids.slice(i,i+25)};
@@ -247,7 +247,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     if(choice){
       if(!defer||!matchesChoice(choice,priorLabel(order,existing))||choice.mode==="reuse"&&carrier!==choice.carrier)throw new Error("Voucher changed. Skip and reassign this order.");
     }else if(order.displayFulfillmentStatus==="FULFILLED"||existing||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Daily Labels.");
-    if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Daily Labels.");
+    if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||currentGroups(order.fulfillmentOrders).filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Daily Labels.");
     const lines=await packingLines(admin,order);
     let checks;
     try{checks=f.has("checks")?JSON.parse(String(f.get("checks"))):f.getAll("scan").map(code=>({type:"scan",code:String(code)}));}catch{throw new Error("Invalid product checks.");}
