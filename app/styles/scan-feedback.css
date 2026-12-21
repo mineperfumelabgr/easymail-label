@@ -33,7 +33,7 @@ dialog.ps-assignment-dialog{position:fixed;inset:0;margin:auto;width:min(510px,9
 .ps-assignment-dialog .pa-id{display:flex;align-items:center;justify-content:space-between;font-size:19px}
 .ps-assignment-dialog .pa-id span{background:#e8eff6;padding:5px 12px;border-radius:20px;font-size:14px}
 .ps-assignment-dialog .pa-alert,.ps-assignment-dialog [role=alert]{padding:12px;background:#fff4df;color:#80400c;margin:12px 0;border-radius:10px}
-.ps-assignment-dialog label{display:flex;gap:14px;cursor:pointer;align-items:center;padding:12px;min-height:60px;border:1px solid #c9d4df;border-radius:12px;margin-top:10px}
+.ps-assignment-dialog label{display:flex;gap:14px;cursor:pointer;align-items:center;padding:12px;min-height:60px;background:#e8effa;color:#162f50;border:1px solid #6884ad;border-radius:12px;margin-top:10px}
 .ps-assignment-dialog label.pa-picked{border-color:#177460;background:#eef9f4;box-shadow:inset 0 0 0 1px #177460}
 .ps-assignment-dialog input[type=radio]{appearance:auto;flex:0 0 22px;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:#177460}
 .ps-assignment-dialog footer{border-top:1px solid #dfe6ea;display:grid;grid-template-columns:1fr 1.6fr;gap:12px}
@@ -44,3 +44,28 @@ dialog.ps-assignment-dialog{position:fixed;inset:0;margin:auto;width:min(510px,9
 .packing-station .ps-parcel-choice{display:grid;gap:12px;padding:18px;border:1px solid #d6e0e8;border-radius:16px;background:#f7fafc;outline:none;overflow-wrap:anywhere}
 .packing-station .ps-parcel-choice h3{margin:0;font-size:21px}
 .packing-station .ps-parcel-choice button{width:100%;min-height:58px;justify-content:center;white-space:normal;padding:12px;font-size:16px}
+
+.packing-station .ps-parcel-choice button.ps-primary,
+.packing-station .ps-packing-actions button.ps-print-wide[data-reopened] {
+  --action-fill: #1857bb;
+  --action-hover: #13489d;
+}
+.packing-station .ps-parcel-choice button.ps-secondary {
+  --action-fill: #126554;
+  --action-hover: #0c5042;
+}
+.packing-station :is(.ps-parcel-choice button, .ps-packing-actions button.ps-print-wide[data-reopened]):enabled {
+  background: var(--action-fill);
+  border-color: var(--action-fill);
+  color: #fff;
+}
+.packing-station :is(.ps-parcel-choice button, .ps-packing-actions button.ps-print-wide[data-reopened]):enabled:is(:hover,:active) {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: #fff;
+}
+.packing-station :is(.ps-parcel-choice button, .ps-packing-actions button.ps-print-wide[data-reopened]):disabled {
+  background: #dce5f2;
+  border-color: #b6c6dc;
+  color: #465970;
+}
