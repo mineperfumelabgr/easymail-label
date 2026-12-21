@@ -513,3 +513,40 @@
   cursor: not-allowed;
 }
 .packing-station .po-panel button.po-close-day:disabled::before { content: "🔒"; }
+
+.packing-station.ps-standalone .ps-operator,
+.packing-station .ps-session-name {
+  background: #d3f7e9;
+  border: 1px solid #65c6aa;
+  color: #075343;
+}
+.packing-station .ps-session-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.packing-station .ps-session-name::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #087457;
+}
+.packing-station.ps-standalone .ps-operator-icon { background: #087457; color: white; }
+.packing-station.ps-standalone .ps-operator-field { min-width: 0; }
+.packing-station.ps-standalone .ps-operator-field .ps-eyebrow { color: #075343; }
+.packing-station.ps-standalone .ps-operator-field strong,
+.packing-station .ps-session-name strong {
+  font-size: clamp(18px, 2.6vw, 21px);
+  font-weight: 750;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  color: #053e32;
+}
