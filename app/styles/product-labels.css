@@ -93,11 +93,53 @@
 }
 .packing-station .pl button.pl-name {
   flex: 1;
-  min-width: 170px;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
   text-align: left;
   border: 0;
   overflow-wrap: anywhere;
-  padding-left: 4px;
+  padding: 6px 10px 6px 0;
+  background: white;
+  color: #172536;
+}
+.packing-station .pl button.pl-name:disabled {opacity:1}
+.packing-station .pl button.pl-name:enabled:hover {background:#f2f7fc}
+.pl-thumb {
+  width: 58px;
+  height: 66px;
+  border: 1px solid #e2e8ef;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f5f8fb url("/packing-icon?size=192") center / 28px no-repeat;
+}
+.pl-thumb img {width:100%;height:100%;object-fit:contain;background:white}
+.pl-details strong {display:block;font-size:17px;line-height:1.25}
+.pl-details small {font-size:13px;font-weight:500;line-height:1.35}
+.pl-variant {
+  justify-self:end;
+  background:#e5f1ff;
+  color:#123e76;
+  border:1px solid #bad5f6;
+  padding:7px 10px;
+  min-width:76px;
+  max-width:135px;
+  text-align:center;
+  font-size:17px;
+  font-weight:750;
+  font-variant-numeric:tabular-nums;
+  border-radius:10px;
+  text-wrap:balance;
+}
+.pl-step {flex-wrap:nowrap}
+.packing-station .pl-row button.pl-send {min-width:128px}
+@media (max-width: 850px) {
+  .packing-station .pl button.pl-name {grid-template-columns:58px minmax(0,1fr)}
+  .pl-thumb {grid-row:1 / 3}
+  .pl-variant {grid-column:2;justify-self:start;max-width:100%;padding:4px 8px;font-size:16px}
+  .packing-station .pl button.pl-name {row-gap:6px}
 }
 .pl-name small {
   display: block;
@@ -121,7 +163,7 @@
 .pl footer .pl-send {
   flex: 1;
 }
-@media (max-width: 550px) {
+@media (max-width: 680px) {
   .packing-station .pl button.pl-name {
     flex-basis: 100%;
   }

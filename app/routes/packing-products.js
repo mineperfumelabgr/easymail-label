@@ -5,12 +5,15 @@ import {
   noStoreHeaders,
 } from "../services/packing-access.server";
 import { MAX_PDF } from "../services/product-labels.js";
-const fields = `id title sku product{title} label:metafield(namespace:"custom",key:"packaging_label"){reference{... on GenericFile{id fileStatus url mimeType originalFileSize}}}`;
+const fields = `id title sku label:metafield(namespace:"custom",key:"packaging_label"){reference{... on GenericFile{id fileStatus url mimeType originalFileSize}}}`;
+const thumbnail = "preview{image{url(transform:{maxWidth:144,maxHeight:144})}}";
+const listFields = `${fields} media(first:1){nodes{${thumbnail}}} product{title featuredMedia{${thumbnail}}}`;
 function describe(v) {
   const file = v.label?.reference;
   return {
     id: v.id,
     name: v.product.title,
+    image: v.media?.nodes?.[0]?.preview?.image?.url || v.product.featuredMedia?.preview?.image?.url || null,
     size: v.title === "Default Title" ? "" : v.title,
     sku: v.sku,
     file:
@@ -41,7 +44,7 @@ export async function loader({ request }) {
       if (!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(id)) return fail(400);
       const v = (
         await query(
-          `query BoxLabel($id:ID!){productVariant(id:$id){${fields}}}`,
+          `query BoxLabel($id:ID!){productVariant(id:$id){${fields} product{title}}}`,
           { id },
         )
       ).productVariant;
@@ -76,7 +79,7 @@ export async function loader({ request }) {
     do {
       const result = (
         await query(
-          `query ProductLabels($after:String){productVariants(first:75,after:$after){nodes{${fields}}pageInfo{hasNextPage endCursor}}}`,
+          `query ProductLabels($after:String){productVariants(first:50,after:$after){nodes{${listFields}}pageInfo{hasNextPage endCursor}}}`,
           { after },
         )
       ).productVariants;
