@@ -384,7 +384,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
     const key=[pending.id,task.language,prompt].join(":");
     if(pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
     if(prompt==="label"&&(barcode||verified.length||pending.carrier==="Pickup"))return;
-    const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},prompt==="label"?3500:35);
+    const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},prompt==="label"?7500:35);
     return ()=>clearTimeout(timer);
   },[pending.id,pending.state,task.language,prompt,task.samples,scanError,busy,!!barcode,verified.length,pending.carrier]);
   useEffect(()=>stopScanVoice,[]);
