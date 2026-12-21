@@ -1,4 +1,4 @@
-import {priorLabel,matchesChoice} from "./reopened-order";
+import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
 import db from "../db.server";
 import {adminGraphql,parseCodAmountOverride} from "./acs-create-label.server";
@@ -204,11 +204,12 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     return {completed:true,orderName:pending.orderName,pickupReady:true,orderId:pending.orderId};
   }
   if(intent==="complete"){
-    if(defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
     const id=String(f.get("orderId")||"");
     const carrier=String(f.get("carrier")||"");
     const pending=await first();
     if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
+    const alreadyPacked=acceptsPackedParcel(f,pending,defer);
+    if(!alreadyPacked&&defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
     if(pending.carrier===PICKUP){
       if(defer&&String(f.get("pickupBarcode")||"").trim()!==pickupCode(id))throw new Error("Scan the correct pickup label first.");
       if(carrier!==PICKUP)throw new Error("Pickup orders cannot receive a courier voucher.");
@@ -251,11 +252,12 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const lines=await packingLines(admin,order);
     let checks;
     try{checks=f.has("checks")?JSON.parse(String(f.get("checks"))):f.getAll("scan").map(code=>({type:"scan",code:String(code)}));}catch{throw new Error("Invalid product checks.");}
-    const checked=verifyPackingChecks(lines,checks);
+    if(alreadyPacked&&(checks.length!==0||!lines.length||f.get("packedContents")!==packedContents(lines)))
+      throw new Error("Order contents changed. Reload before printing.");
+    const checked=alreadyPacked?{manual:[],units:0,scanned:0}:verifyPackingChecks(lines,checks);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
-    const early=false;
-    if(!early&&Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
-    if(!early&&f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
+    if(!alreadyPacked&&Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
+    if(!alreadyPacked&&f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
     pending.carrier=carrier;pending.pickupDate=pickupDate;
     await db.$transaction(async tx=>{
       const lock=await tx.packingHandoverLock.findFirst({where:{shop,carrier,date:carrier==="ACS"?pickupDate:packingToday(),state:{in:["issuing","review"]}}});
@@ -263,7 +265,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier,pickupDate}});
       if(!claimed.count)throw new Error("Order already being processed. Reload.");
       // Replace the previous attempt only if a failed request was explicitly released and a new session created.
-      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,notesConfirmed:!early,samples:giftSampleCount(lines),wishesConfirmed:!early,pieces})});
+      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early:false,alreadyPacked,notesConfirmed:!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!alreadyPacked,pieces})});
     },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
@@ -328,7 +330,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const deleted=await tx.packingStationPending.deleteMany({where});
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
-        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),notesConfirmed:true,wishesConfirmed:true,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
+        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),alreadyPacked:!!requirements?.alreadyPacked,notesConfirmed:!requirements?.alreadyPacked,wishesConfirmed:!requirements?.alreadyPacked,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
       });
       return {completed:true,carrier:pending.carrier,orderName:pending.orderName,orderId:pending.orderId};
     }

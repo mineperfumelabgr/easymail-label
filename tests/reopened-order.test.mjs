@@ -232,3 +232,29 @@ test("label scan submits only the new fulfillment group and keeps changed quanti
  order.fulfillmentOrders.nodes[1].lineItems.nodes[0].remainingQuantity=2;
  await assert.rejects(ctx.finishShipment({},row,order,["456"]),/Order or voucher changed/);
 });
+
+test("Only a reopened parcel in the matching session can print without opening it",async()=>{
+ const {acceptsPackedParcel,packedContents}=await import("../app/services/reopened-order.js");
+ const lines=[{id:"v",quantity:1}];
+ const pending={id:"session",orderId:order.id,carrier:"Geniki",state:"queued",voucherChoice:{...priorLabel(order,returned),mode:"new"}};
+ const form=new URLSearchParams({intent:"complete",orderId:order.id,employee:"op",carrier:"Geniki",pieces:"1",weight:"1",cod:"auto",checks:"[]",alreadyPacked:"yes",packedSession:pending.id,packedContents:packedContents(lines)});
+ for(const patch of [{voucherChoice:null},{id:"stale"},{state:"label"},{carrier:"Pickup"}]){
+   assert.throws(()=>acceptsPackedParcel(form,{...pending,...patch},true),/session/);
+ }
+ assert.throws(()=>acceptsPackedParcel(form,pending,false),/session/);
+ const source=readFileSync("app/services/packing-station.server.js","utf8");
+ let audit,issued=0;
+ const db={employee:{findFirst:()=>({name:"operator"})},packingStationPending:{findFirst:()=>pending,updateMany:()=>({count:1})},packingAudit:{create:({data})=>audit=data},packingHandoverLock:{findFirst:()=>null},$transaction:fn=>fn(db)};
+ const ctx={db,URLSearchParams,priorLabel,matchesChoice,acceptsPackedParcel,packedContents,PICKUP:"Pickup",packingOrder:()=>order,shipmentFor:()=>returned,packingLines:()=>lines,batchPickupDate:()=>"2026-12-21",packingToday:()=>"2026-12-21",orderTag:async()=>{},issue:async()=>{issued++;return {}},readyToPrint:async()=>({printSession:pending.id})};
+ runInNewContext(source.slice(source.indexOf("export async function packingAction")).replace("export ",""),ctx);
+ const send=()=>ctx.packingAction({},"shop",form,{defer:true});
+ lines[0].quantity=2;
+ await assert.rejects(send(),/contents changed/);
+ assert.equal(issued,0);
+ lines[0].quantity=1;
+ assert.equal((await send()).printSession,"session");
+ assert.equal(issued,1);
+ assert.equal(audit.details.alreadyPacked,true);
+ assert.equal(audit.details.scanned,0);
+ assert.equal(audit.details.wishesConfirmed,false);
+});

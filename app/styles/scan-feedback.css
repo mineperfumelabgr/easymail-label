@@ -40,3 +40,7 @@ dialog.ps-assignment-dialog{position:fixed;inset:0;margin:auto;width:min(510px,9
 .ps-assignment-dialog button{width:100%;min-height:50px;border-radius:12px;border:1px solid #c4cfda;background:white;color:#1b3348;font:650 16px system-ui;cursor:pointer}
 .ps-assignment-dialog button.pa-continue{background:#173932;color:white;border:0}
 .ps-assignment-dialog button:disabled{opacity:.45}
+
+.packing-station .ps-parcel-choice{display:grid;gap:12px;padding:18px;border:1px solid #d6e0e8;border-radius:16px;background:#f7fafc;outline:none;overflow-wrap:anywhere}
+.packing-station .ps-parcel-choice h3{margin:0;font-size:21px}
+.packing-station .ps-parcel-choice button{width:100%;min-height:58px;justify-content:center;white-space:normal;padding:12px;font-size:16px}

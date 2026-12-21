@@ -37,3 +37,16 @@ export function matchesChoice(choice, label) {
     (choice.mode === "new" || (choice.mode === "reuse" && label.canReuse))
   );
 }
+
+export function packedContents(lines) {
+  return JSON.stringify(lines.map(({id,quantity})=>[id,quantity]).sort(([a],[b])=>a.localeCompare(b)));
+}
+
+export function acceptsPackedParcel(form,pending,defer) {
+  if(form.get("alreadyPacked")!=="yes")return false;
+  if(!defer||pending.carrier==="Pickup"||pending.state!=="queued"||
+    !["reuse","new"].includes(pending.voucherChoice?.mode)||
+    form.get("packedSession")!==pending.id)
+    throw new Error("Packing session changed. Reload.");
+  return true;
+}
