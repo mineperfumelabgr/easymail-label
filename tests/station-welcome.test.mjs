@@ -66,10 +66,12 @@ test('Max plays Greek names and sizes only, English retains local pronunciation'
  runInNewContext('recordings=new Map(["Σωστό","δεύτερο προϊόν","Vesèvo","50 μιλιλίτρα","second product","50 milliliters"].map(x=>[x,x]))',context);
  context.sound("item","el",2,null,{title:'Vesevo',variantTitle:'50 ml'});
  assert.deepEqual(played,['Σωστό','δεύτερο προϊόν','Vesèvo','50 μιλιλίτρα']);
+ context.announceProduct('el',1,{title:'Vesevo',variantTitle:'50 ml'},1);
+ assert.deepEqual(played.slice(4),['Vesèvo','50 μιλιλίτρα']);
  context.announceProduct("en",2,{title:'Vesevo',variantTitle:'50 ml'});
  calls[0].onend();calls[1].onend();
  assert.deepEqual(calls.map(c=>c.lang),['en-US','it-IT','en-US']);
- assert.equal(played.length,4);
+ assert.equal(played.length,6);
 });
 test('unrecorded fragrance uses tablet immediately and reuses the known size',()=>{
  const {context,calls}=tablet();
@@ -80,4 +82,12 @@ test('unrecorded fragrance uses tablet immediately and reuses the known size',()
  context.announceProduct('el',1,{title:'New perfume',variantTitle:'20ml'});
  calls[0].onend();assert.equal(calls[1].text,'New perfume');calls[1].onend();
  assert.equal(url,'size');
+});
+test('retail announces ordinals only for a multi-product batch',()=>{
+ const line={title:'Vesevo',variantTitle:'50 ml'};
+ for(const [position,total,expected] of [[1,1,'Vesèvo'],[1,2,'first product'],[2,2,'second product']]){
+   const {context,calls}=tablet();
+   context.announceProduct('en',position,line,total);
+   assert.equal(calls[0].text,expected);
+ }
 });

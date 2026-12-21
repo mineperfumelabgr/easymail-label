@@ -158,6 +158,7 @@ export default function RetailStock({ employee, manager }) {
     : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
+  const originalBatch = useRef([]);
   const jobs = batch
     .map((id) => items.find((i) => i.id === id && i.prepare))
     .filter(Boolean);
@@ -311,7 +312,8 @@ export default function RetailStock({ employee, manager }) {
   }, [route]);
   useEffect(() => {
     if (line) {
-      announceProduct(lang, 1, line);
+      const ids = originalBatch.current;
+      announceProduct(lang, ids.indexOf(line.id) + 1, line, ids.length);
       return () => stopScanVoice();
     }
   }, [line?.id, lang]);
@@ -413,6 +415,7 @@ export default function RetailStock({ employee, manager }) {
     );
   }
   function start(ids) {
+    originalBatch.current = ids;
     setBatch(ids);
     go("batch");
   }
