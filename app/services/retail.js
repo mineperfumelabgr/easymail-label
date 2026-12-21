@@ -239,3 +239,9 @@ export function retailList(items, tab, group = "", query = "") {
       .includes(needle);
   });
 }
+
+const nameOrder = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+export function compareRetailNames(a, b) {
+  return nameOrder.compare(a.title, b.title) ||
+    nameOrder.compare(a.variantTitle || "", b.variantTitle || "");
+}
