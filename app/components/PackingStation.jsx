@@ -1,3 +1,4 @@
+import AssignmentDialog from "./AssignmentDialog";
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
 import {useTranslation,useStationLanguage} from "../components/Language";
@@ -196,7 +197,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     return ()=>clearTimeout(timer);
   },[stage,language,samples,order.id,order.pickup,warning,employee?.id]);
   const complete=stage==="shipping"&&!notice?.error;
-  const validShipping=order.rework||order.pickup||["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
+  const validShipping=order.rework||order.pickup||order.voucherChoice?.mode==="reuse"||["ACS","Geniki"].includes(shipping.carrier)&&shipping.pickupDate>=today&&Number.isInteger(Number(shipping.pieces))&&Number(shipping.pieces)>=1&&Number(shipping.pieces)<=5&&Number(shipping.weight)>0&&(!codEnabled||Number(shipping.amount)>0);
 
   useEffect(()=>{
     if(!employee||warning||busy||notice?.error||skipOpen||manualOpen)return;
@@ -326,7 +327,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{tr("Package scented & flyer added")}</button>
     </section>}
     {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
-    {!busy&&!order.rework&&!order.pickup&&<details className="ps-options">
+    {order.voucherChoice&&<p className="ps-feedback"><strong>{order.voucherChoice.mode==="reuse"?tr("Reprint voucher"):tr("Print new label")}</strong> · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</p>}
+    {!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
       <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>{tr("Shipping settings")}</strong><small>{shipping.carrier||tr("Choose courier")} · {shipping.pickupDate} · {codEnabled?tr("COD €")+shipping.amount:tr("No collection")} · {shipping.pieces}{tr(" parcel(s)")}</small></span><span className="ps-touch-expand" aria-hidden="true"></span></summary>
       <div className="ps-option-grid">
         <label className="ps-field">{tr("Courier")}<select value={shipping.carrier} onChange={e=>patchShipping("carrier",e.target.value)}><option value="">{tr("Choose courier")}</option><option>ACS</option><option>Geniki</option></select></label>
@@ -349,7 +351,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </section>}
     {complete&&!pickup&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
       <button className="ps-primary ps-print-wide" type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
-        <PsIcon name="print"/>{busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):tr("Print voucher")}</button></div>}
+        <PsIcon name="print"/>{busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):order.voucherChoice?.mode==="reuse"?tr("Reprint voucher"):order.voucherChoice?tr("Print new label"):tr("Print voucher")}</button></div>}
     <div className="ps-minor-actions" hidden={sending}><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{tr(" Reset scans")}</button><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
     <dialog ref={skipDialog} className="ps-skip-dialog" aria-label={tr("Skip order")} onCancel={e=>{e.preventDefault();if(!busy)setSkipOpen(false);}} onClick={e=>{if(e.target===e.currentTarget&&!busy)setSkipOpen(false);}}>
       <section className="ps-skip-modal"><div className="ps-section-heading"><h3>{tr("Skip ")}{order.name}?</h3><button type="button" className="ps-secondary ps-modal-close" aria-label={tr("Close dialog")} disabled={busy} onClick={()=>setSkipOpen(false)}>×</button></div><p>{tr("This order stays in the unfulfilled queue. ")}{order.rework?tr("The existing voucher stays linked."):order.pickup?tr("The customer will not be notified."):tr("No voucher will be created.")}</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">{tr("Remove the packed items from the packing area before continuing. Checks will be reset.")}</p>}{fetcher.data?.error&&<p role="alert" className="ps-feedback ps-error">{tr(fetcher.data.error)}</p>}<div className="ps-actions"><button type="button" className="ps-secondary" autoFocus disabled={busy} onClick={()=>setSkipOpen(false)}>{tr("Cancel")}</button><button type="button" disabled={busy} onClick={onSkip}>{busy?tr("Skipping…"):tr("Confirm skip & continue")}</button></div></section>
@@ -479,12 +481,25 @@ export default function PackingStation({standalone=false}){
   const navigate=useNavigate();
   const href=(changes={})=>(standalone?"/packing?":"/app/packing-station?")+new URLSearchParams(Object.fromEntries(Object.entries({view:standalone?"packing":null,country,carrier,employee:standalone?null:employee?.id,after,...changes}).filter(([,v])=>v)));
   useEffect(()=>{setOperator(employee?.id||"");setChosen([]);setFiltersOpen(false);setReleaseOpen(false);},[employee?.id,country,carrier,after,own.length]);
-  function assign(){
+  const [closedResult,closeResult]=useState(null);
+  const choices=useRef({});
+  function assign(resolutions){
+    choices.current=resolutions?{...choices.current,...resolutions}:{};
+    closeResult(fetcher.data);
+    const ids=chosen.filter(id=>choices.current[id]?.mode!=="skip");
+    if(resolutions)setChosen(ids);
+    if(!ids.length)return;
     if(!employee||busy||!chosen.length)return;
     const data=new FormData();
     data.set("intent","assign");data.set("employee",employee.id);data.set("batchPickupDate",onlyStorePickup?today:batchDate);
-    for(const o of chosen.map(id=>orders.find(o=>o.id===id)).filter(Boolean)){
+    for(const o of ids.map(id=>orders.find(o=>o.id===id)).filter(Boolean)){
       data.append("orderIds",o.id);
+      const choice=choices.current[o.id];
+      if(choice){
+        data.set("mode:"+o.id,choice.mode);
+        data.set("shipment:"+o.id,choice.id);
+        data.set("voucher:"+o.id,choice.voucher);
+      }
       if(o.rework){data.append("reworks",o.id);data.set("task:"+o.id,o.rework);}
     }
     fetcher.submit(data,{method:"post"});
@@ -601,7 +616,8 @@ export default function PackingStation({standalone=false}){
         <Link to={href({carrier:"Pickup",country:"",after:null})} aria-current={carrier==="Pickup"?"page":undefined} className="ps-order-tab ps-store-tab"><PsIcon name="box" size={18}/>{tr(" Store pickup")}</Link>
       </nav>
 
-      {fetcher.data?.error&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
+      {!busy&&fetcher.data!==closedResult&&(fetcher.data?.conflicts||fetcher.data?.error)&&<AssignmentDialog result={fetcher.data} close={()=>closeResult(fetcher.data)} submit={assign}/>}
+
       {!employee&&<p className="ps-feedback ps-info ps-inline-icon"><PsIcon name="user"/>{tr(" Choose an employee above to select orders.")}</p>}
       <div className="ps-list-toolbar"><label className="ps-select-all"><input type="checkbox" disabled={!employee||busy||!orders.length} checked={orders.length>0&&orders.every(o=>chosen.includes(o.id))} onChange={e=>setChosen(e.target.checked?orders.map(o=>o.id):[])}/>{tr(" Select all on this page")}</label>
         <button type="button" className="ps-secondary" aria-controls="order-filters" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>
@@ -624,7 +640,7 @@ export default function PackingStation({standalone=false}){
           {pickup==="custom"&&<input aria-label={tr("Custom pickup date")} type="date" min={today} value={customPickup} onChange={e=>setCustomPickup(e.target.value)}/>}
         </div>}
         <strong aria-live="polite">{chosen.length}{tr(" selected")}</strong>
-        <button className="ps-primary" type="button" disabled={busy||!employee||!chosen.length||(!onlyStorePickup&&(!batchDate||batchDate<today))} onClick={assign}>{busy?tr("Assigning…"):tr("Start packing")} <PsIcon name="arrow"/></button></div>}
+        <button className="ps-primary" type="button" disabled={busy||!employee||!chosen.length||(!onlyStorePickup&&(!batchDate||batchDate<today))} onClick={()=>assign()}>{busy?tr("Assigning…"):tr("Start packing")} <PsIcon name="arrow"/></button></div>}
       {!standalone&&assigned.length>0&&<details className="ps-options"><summary><strong>{tr("Assigned orders · ")}{assigned.length}</strong><span className="ps-option-edit">{tr("View")}</span></summary><div className="ps-items">{assigned.map(o=><div className="ps-item" key={o.orderId}><div className="ps-product"><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{tr("Assigned to ")}{employees.find(e=>e.id===o.employeeId)?.name||tr("Employee")}</span></div><small>{o.state}</small></div>)}</div></details>}
     </section>}
   </main>;

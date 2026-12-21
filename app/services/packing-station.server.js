@@ -1,3 +1,4 @@
+import {priorLabel,matchesChoice} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
 import db from "../db.server";
 import {adminGraphql,parseCodAmountOverride} from "./acs-create-label.server";
@@ -42,7 +43,12 @@ export async function packingLines(admin,order,{guides=false,pickup=false}={}){
 
 const environmentFor=(shop,order)=>order.test||isCourierTestShop(shop)?"test":"live";
 async function shipmentFor(shop,order){
-  return db.courierShipment.findFirst({where:{shop,environment:environmentFor(shop,order),OR:[{orderId:order.id},{sourceOrderId:order.id}],status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"}});
+  const row=await db.courierShipment.findFirst({where:{shop,environment:environmentFor(shop,order),OR:[{orderId:order.id},{sourceOrderId:order.id}],status:{notIn:["Cancelled","Superseded"]}},orderBy:{createdAt:"desc"}});
+  if(row?.carrier==="ACS"&&row.voucher&&order.displayFulfillmentStatus==="UNFULFILLED"){
+    const snapshot=await db.acsTrackingSnapshot.findFirst({where:{shop,voucherNo:row.voucher},select:{status:true}});
+    row.trackingState=snapshot?.status;
+  }
+  return row;
 }
 
 function numbersFor(row){
@@ -56,6 +62,7 @@ async function confirmedShipment(admin,shop,pending,strict=false){
   const order=await packingOrder(admin,pending.orderId);
   const row=await shipmentFor(shop,order);
   if(!row?.voucher||row.carrier!==pending.carrier)throw new Error("The issued voucher could not be confirmed. Review Daily Labels.");
+  if(pending.voucherChoice?.mode==="new"&&row.id===pending.voucherChoice.id)throw new Error("New label not issued. Check Daily Labels.");
   const labels=numbersFor(row);
   if(!strict&&[WAIT,"Submitting fulfillment"].includes(row.status))return {row,labels,order};
   const tracking=new Set(order.fulfillments.filter(f=>f.status!=="CANCELLED").flatMap(f=>f.trackingInfo.map(t=>scanCode(t.number))));
@@ -115,6 +122,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pickupDate=batchPickupDate(new URLSearchParams({batchPickupDate:String(f.get("batchPickupDate")||"")}),"",packingToday());
     const rules=await rulesFor(shop);
     const rows=[];
+    const conflicts=[];
     const requested=new Set(f.getAll("reworks"));
     for(const id of ids){
       if(defer&&requested.has(id)){
@@ -130,9 +138,22 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       if(!delivery)throw new Error("Mixed or unavailable delivery groups. Review in Shopify.");
       if(delivery===PICKUP)readyPickupGroups(details);
       else if(isStorePickup(details)||!o.shippingAddress||!rules[o.shippingAddress.countryCodeV2])throw new Error("Shipping address unavailable. Refresh the list.");
-      if(details.acs?.value||await shipmentFor(shop,details))throw new Error(o.name+" already has a courier request. Review it in Daily Labels.");
-      rows.push({shop,orderId:id,orderName:o.name,employeeId,carrier:delivery===PICKUP?PICKUP:rules[o.shippingAddress.countryCodeV2],position:rows.length,pickupDate:delivery===PICKUP?null:pickupDate});
+      const existing=await shipmentFor(shop,details);
+      let voucherChoice;
+      if(details.acs?.value||existing){
+        const label=defer&&delivery!==PICKUP&&priorLabel(details,existing);
+        if(!label)throw new Error(o.name+" already has a courier request. Review it in Daily Labels.");
+        const mode=f.get("mode:"+id);
+        const choice={...label,mode};
+        if(!matchesChoice(choice,label)||f.get("shipment:"+id)!==label.id||f.get("voucher:"+id)!==label.voucher){
+          conflicts.push({orderId:id,name:o.name,...label});
+          continue;
+        }
+        voucherChoice=choice;
+      }else if(f.has("mode:"+id))throw new Error(o.name+" · Shipment changed. Refresh.");
+      rows.push({shop,orderId:id,orderName:o.name,employeeId,voucherChoice,carrier:voucherChoice?.carrier||(delivery===PICKUP?PICKUP:rules[o.shippingAddress.countryCodeV2]),position:rows.length,pickupDate:delivery===PICKUP?null:pickupDate});
     }
+    if(conflicts.length)return {conflicts};
     try{
       await db.$transaction(async tx=>{
         if(await tx.packingStationPending.findFirst({where:{shop,employeeId}}))throw new Error("Employee already has an assigned batch.");
@@ -143,7 +164,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
           const b=await tx.packingStationPending.updateMany({where:{shop,id:task.pendingId,employeeId:"__admin_rework__",state:"rework",message:"ADMIN_REWORK"},data:{employeeId,position}});
           if(!a.count||!b.count)throw new Error("Rework already assigned. Refresh.");
         }
-        await tx.packingAudit.create({data:audit(null,"assign",{orders:rows.map(r=>r.orderName),pickupDate})});
+        await tx.packingAudit.create({data:audit(null,"assign",{orders:rows.map(r=>r.orderName),pickupDate,choices:rows.filter(r=>r.voucherChoice).map(r=>({order:r.orderName,...r.voucherChoice}))})});
       },{isolationLevel:"Serializable"});
     }catch(e){if(["P2002","P2034"].includes(e.code))throw new Error("One or more orders were just assigned to another employee. Refresh and select again.");throw e;}
     return {assigned:true};
@@ -218,10 +239,14 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const mode=String(f.get("cod")||"");
     if(!/^gid:\/\/shopify\/Order\/\d+$/.test(id)||!["ACS","Geniki"].includes(carrier)||!Number.isInteger(pieces)||pieces<1||pieces>5||!Number.isFinite(weight)||weight<=0||!["auto","yes","no"].includes(mode))throw new Error("Review shipment settings.");
     if(mode==="yes"&&!String(f.get("amount")||"").trim())throw new Error("Enter COD amount.");
-    const pickupDate=batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
+    const pickupDate=pending.voucherChoice?.mode==="reuse"?(pending.voucherChoice.pickupDate||packingToday()):batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
     const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
     const order=await packingOrder(admin,id);
-    if(order.displayFulfillmentStatus==="FULFILLED"||await shipmentFor(shop,order)||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Daily Labels.");
+    const existing=await shipmentFor(shop,order);
+    const choice=pending.voucherChoice;
+    if(choice){
+      if(!defer||!matchesChoice(choice,priorLabel(order,existing))||choice.mode==="reuse"&&carrier!==choice.carrier)throw new Error("Voucher changed. Skip and reassign this order.");
+    }else if(order.displayFulfillmentStatus==="FULFILLED"||existing||order.acs?.value)throw new Error("This order already has a shipment or pending request. Review it in Daily Labels.");
     if(carrier==="ACS"&&(order.displayFulfillmentStatus!=="UNFULFILLED"||order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0)).length!==1))throw new Error("ACS split or partial fulfillment requires review in Daily Labels.");
     const lines=await packingLines(admin,order);
     let checks;
@@ -241,7 +266,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,notesConfirmed:!early,samples:giftSampleCount(lines),wishesConfirmed:!early,pieces})});
     },{isolationLevel:"Serializable"});
     try{
-      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer});
+      const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
       const warnings=[];
       try{await orderTag(admin,id,carrier.toUpperCase()+"_LABEL_ERROR",false);}catch(e){warnings.push(e.message);}
       if(row.preparedBy)try{await orderTag(admin,id,row.preparedBy,true);}catch(e){warnings.push(e.message);}
@@ -268,7 +293,9 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(intent==="release"){
     if(pending.state!=="review"&&!(pending.state==="issuing"&&Date.now()-pending.updatedAt.getTime()>120000))throw new Error("The active label must be verified.");
     const order=await packingOrder(admin,pending.orderId);
-    if(order.acs?.value||await shipmentFor(shop,order)||order.displayFulfillmentStatus==="FULFILLED")throw new Error("A shipment or unresolved courier request exists. Review it before releasing this order.");
+    const currentRow=await shipmentFor(shop,order);
+    const unchanged=pending.voucherChoice&&matchesChoice(pending.voucherChoice,priorLabel(order,currentRow));
+    if(!unchanged&&(order.acs?.value||currentRow||order.displayFulfillmentStatus==="FULFILLED"))throw new Error("A shipment or unresolved courier request exists. Review it before releasing this order.");
     await db.$transaction(async tx=>{const released=await tx.packingStationPending.deleteMany({where:{shop,id:pending.id,updatedAt:pending.updatedAt}});if(!released.count)throw new Error("Packing session changed. Reload.");await tx.packingAudit.create({data:audit(pending,"release")});});
     return {released:true};
   }

@@ -47,7 +47,7 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   const today=packingToday();
   let selected=null,lines=[],warning="";
   if(current){
-    selected={id:current.orderId,name:current.orderName,carrier:current.carrier,pickup:current.carrier===PICKUP,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
+    selected={voucherChoice:current.voucherChoice,id:current.orderId,name:current.orderName,carrier:current.carrier,pickup:current.carrier===PICKUP,pickupDate:current.pickupDate||today,country:"",recipient:"",customerName:"",cod:{enabled:false,amount:0},note:"",tags:[]};
     if(task){
       Object.assign(selected,task.cancelInfo,{rework:task.id,workflow:task.workflow,voucher:task.voucher});
       if(pending)Object.assign(pending,{rework:task.id,labels:task.labels,verified:task.verified});

@@ -1,3 +1,4 @@
+import {priorLabel,matchesChoice} from "./reopened-order";
 import {collectionAmount} from "./order-cod";
 import { randomUUID } from "node:crypto";
 import db from "../db.server";
@@ -48,6 +49,12 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
   const environment = testShipment ? "test" : "live";
   const unique = { shop_orderId_environment: { shop, orderId, environment } };
   let row = await db.courierShipment.findUnique({ where: unique });
+  const choice=options.voucherChoice;
+  const previous=choice?row:null;
+  if(choice){
+    if(!options.defer||!options.packingSessionId||!matchesChoice(choice,priorLabel(order,row)))throw new Error("Voucher changed. Refresh.");
+    row=null;
+  }
   if (row?.status === "Superseded") {
     const current = await db.courierShipment.findFirst({where:{shop,sourceOrderId:orderId,environment,carrier:"Geniki",fulfillmentId:{not:null},status:{not:"Superseded"}},orderBy:{createdAt:"desc"}});
     if (!current) throw new Error("Review voucher history in Daily Labels.");
@@ -55,11 +62,11 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
   }
   if (row && row.status !== "Cancelled" && row.carrier !== carrier)
     throw new Error("Order already assigned to " + row.carrier);
-  if (carrier === "Geniki" && order.acs?.value)
+  if (carrier === "Geniki" && order.acs?.value && !previous)
     throw new Error("An ACS voucher already exists");
   if (testShipment && carrier === "ACS")
     throw new Error("ACS is configured for real shipments");
-  const cancelledVoucher = row?.status === "Cancelled" ? row : !row && order.acs?.value
+  const cancelledVoucher = row?.status === "Cancelled" ? row : !previous && !row && order.acs?.value
     ? await db.courierShipment.findFirst({where:{shop,environment,sourceOrderId:orderId,status:"Cancelled",voucher:order.acs.value}}) : null;
   if (cancelledVoucher) {
     if (order.acs?.value && order.acs.value !== cancelledVoucher.voucher)
@@ -83,7 +90,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
   if (row?.voucher && (carrier === "ACS" || row.fulfillmentId)) return row;
   const api = testShipment ? genikiSandbox : genikiLive;
   let key;
-  if (carrier === "Geniki") key = await api.authenticate();
+  if (carrier === "Geniki" && choice?.mode!=="reuse") key = await api.authenticate();
   const groups = order.fulfillmentOrders.nodes
     .filter((g) => g.status === "OPEN" || g.status === "IN_PROGRESS")
     .map((g) => ({
@@ -112,8 +119,8 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
   if (!row && carrier==="Geniki" && outstanding>0 && codAmount===0 && options.codOverride!==false)
     throw new Error("Review outstanding payment before shipping");
   const fresh = !row;
-  if (!row)
-    row = await db.courierShipment.create({
+  if (!row){
+    const request={
       data: {
         shop,
         orderId,
@@ -126,13 +133,36 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
         carrier,
         codAmount,
         weight:carrier==="Geniki"?weight:null,
-        preparedBy: order.acs?.value ? null : options.employeeName,
-        pieces: order.acs?.value ? null : options.pieces || 1,
+        preparedBy: !previous && order.acs?.value ? null : options.employeeName,
+        pieces: !previous && order.acs?.value ? null : options.pieces || 1,
         reference: randomUUID(),
         fulfillmentPlan: groups.map(({ location, ...plan }) => plan),
-        pickupDate: order.acs?.value ? null : (options.pickupDate || todayYMD()),
+        pickupDate: !previous && order.acs?.value ? null : (options.pickupDate || todayYMD()),
       },
+    };
+    if(previous){
+      if(!groups.length||order.fulfillmentOrders.pageInfo.hasNextPage||order.fulfillmentOrders.nodes.some(g=>g.lineItems.pageInfo.hasNextPage))throw new Error("Review fulfillment groups.");
+      const reuse=choice.mode==="reuse";
+      if(reuse&&(carrier!==previous.carrier||Number(previous.codAmount||0)!==Number(codAmount||0)))throw new Error("Courier or COD changed. Use a new voucher.");
+      row=await db.$transaction(async tx=>{
+        const claim=await tx.courierShipment.updateMany({
+          where:{id:previous.id,shop,orderId,environment,voucher:previous.voucher,status:previous.status,fulfillmentId:previous.fulfillmentId},
+          data:reuse?{status:WAIT,fulfillmentId:null,fulfillmentPlan:request.data.fulfillmentPlan,preparedBy:options.employeeName}
+                    :{orderId:"previous:"+previous.id,sourceOrderId:orderId}
+        });
+        if(!claim.count)throw new Error("Shipment changed. Refresh.");
+        return reuse?tx.courierShipment.findUnique({where:unique}):tx.courierShipment.create(request);
+      },{isolationLevel:"Serializable"});
+      if(reuse)return row;
+    }else row=await db.courierShipment.create(request);
+  }
+  async function discardRejected(){
+    if(!previous)return db.courierShipment.deleteMany({where:{id:row.id,voucher:null}});
+    await db.$transaction(async tx=>{
+      const removed=await tx.courierShipment.deleteMany({where:{id:row.id,shop,orderId,voucher:null}});
+      if(removed.count)await tx.courierShipment.update({where:{id:previous.id},data:{orderId,sourceOrderId:previous.sourceOrderId}});
     });
+  }
   if (carrier === "ACS") {
     if (!fresh && !order.acs?.value)
       throw new Error("Check the earlier ACS request before retrying");
@@ -142,12 +172,13 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
       beforeSubmit:()=>{submitted=true},
       admin,
       orderGid: orderId,
-      forceNew: Boolean(cancelledVoucher),
+      forceNew: Boolean(cancelledVoucher||previous),
+      expectedVoucher:previous?.carrier==="ACS"?previous.voucher:null,
       requestedPickupDate: options.pickupDate || todayYMD(),
       pieces: options.pieces || 1,
       codOverride: codAmount > 0,
       codAmountOverride: codAmount || null,
-    }).catch(async error=>{if(fresh && (!submitted || error.voucherRejected))await db.courierShipment.deleteMany({where:{id:row.id,voucher:null}});throw error});
+    }).catch(async error=>{if(fresh && (!submitted || error.voucherRejected))await discardRejected();throw error});
     return db.courierShipment.update({
       where: { id: row.id },
       data: {
@@ -175,7 +206,7 @@ export async function issue(admin, shop, orderId, carrier, weight, options = {})
         CodAmount: codAmount,
         InsAmount: 0,
         ReceivedDate: (options.pickupDate || todayYMD()) + "T12:00:00",
-      }).catch(async error=>{if(/^70[0-6]$/.test(error.genikiCode))await db.courierShipment.deleteMany({where:{id:row.id,voucher:null}});throw error});
+      }).catch(async error=>{if(/^70[0-6]$/.test(error.genikiCode))await discardRejected();throw error});
       voucher = r.Voucher;
       jobId = r.JobId;
       subVouchers = r.SubVouchers?.Record;
