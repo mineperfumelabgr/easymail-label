@@ -137,15 +137,9 @@ export default function PackingOperations(){
     return ()=>cancelAnimationFrame(frame);
   },[page.view,page.query,page.handover?.date]);
   return <main className="packing-station ps-standalone po-operations">
-    <header className={page.view==="overview"?"ps-header po-overview-header":"ps-header"}>
-      {page.view==="overview"?<>
-        <h1>{tr("Overview")}</h1>
-        <div className="ps-session-name"><strong>{page.employee.name}</strong></div>
-      </>:<div className="ps-header-text">
-        <p className="ps-eyebrow">{tr("MINE · WAREHOUSE")}</p>
-        <h1>{page.view==="products"?tr("Product labels"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1>
-        <div className="ps-session-name">{tr("Signed in · ")}<strong>{page.employee.name}</strong></div>
-      </div>}
+    <header className="ps-header po-operations-header">
+      <h1>{page.view==="overview"?tr("Overview"):page.view==="products"?tr("Product labels"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1>
+      <div className="ps-session-name"><strong>{page.employee.name}</strong></div>
       <fetcher.Form method="post">
         <input type="hidden" name="intent" value="lock"/>
         <button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>{tr("Lock station")}</button>
