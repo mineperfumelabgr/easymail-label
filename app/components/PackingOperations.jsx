@@ -137,7 +137,20 @@ export default function PackingOperations(){
     return ()=>cancelAnimationFrame(frame);
   },[page.view,page.query,page.handover?.date]);
   return <main className="packing-station ps-standalone po-operations">
-    <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · WAREHOUSE")}</p><h1>{page.view==="products"?tr("Product labels"):page.view==="overview"?tr("Overview"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1><div className="ps-session-name">{tr("Signed in · ")}<strong>{page.employee.name}</strong></div></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>{tr("Lock station")}</button></fetcher.Form></header>
+    <header className={page.view==="overview"?"ps-header po-overview-header":"ps-header"}>
+      {page.view==="overview"?<>
+        <h1>{tr("Overview")}</h1>
+        <div className="ps-session-name"><strong>{page.employee.name}</strong></div>
+      </>:<div className="ps-header-text">
+        <p className="ps-eyebrow">{tr("MINE · WAREHOUSE")}</p>
+        <h1>{page.view==="products"?tr("Product labels"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1>
+        <div className="ps-session-name">{tr("Signed in · ")}<strong>{page.employee.name}</strong></div>
+      </div>}
+      <fetcher.Form method="post">
+        <input type="hidden" name="intent" value="lock"/>
+        <button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>{tr("Lock station")}</button>
+      </fetcher.Form>
+    </header>
     <OperationsNav view={page.view}/>
     {page.view==="products"?<ProductLabels/>:page.view==="overview"?<section className="ps-panel po-panel po-overview"><section className="po-summary-block" aria-labelledby="today-summary"><div className="po-summary-heading"><h2 className="po-summary-title" id="today-summary">{tr("Today's overview")}</h2><time>{page.overview.today}</time></div><div className="po-metrics">
       <Metric label={tr("Waiting to pack")} value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?tr("Unassigned eligible orders"):page.overview.waitingPickup+tr(" store pickups included")}/>
