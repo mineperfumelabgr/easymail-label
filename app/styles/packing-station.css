@@ -559,31 +559,33 @@
   .packing-station.ps-standalone .ps-user-actions { flex-basis: 100%; }
 }
 
-.packing-station .ps-header.po-overview-header {
+.packing-station .ps-header.po-operations-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 12px;
   padding: 10px 18px;
 }
-.po-overview-header form { justify-self: end; }
-.packing-station .po-overview-header .ps-session-name {
+.po-operations-header form { justify-self: end; }
+.packing-station .po-operations-header .ps-session-name {
   margin: 0;
   justify-self: center;
-  max-width: 32vw;
+  max-width: 30vw;
+  padding: 5px 10px;
 }
-.po-overview-header .ps-session-name strong {
+.packing-station .po-operations-header .ps-session-name strong {
+  font-size: clamp(17px, 2.3vw, 19px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 600px) {
-  .packing-station .ps-header.po-overview-header {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+  .packing-station .ps-header.po-operations-header {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: 6px;
     padding: 8px;
   }
-  .packing-station .po-overview-header h1 { font-size: 18px; }
-  .packing-station .po-overview-header .ps-session-name { max-width: 100%; padding: 6px; }
-  .packing-station .po-overview-header .ps-session-name strong { font-size: 15px; }
-  .packing-station .po-overview-header button.ps-lock { font-size: 12px; padding: 8px; max-width: 32vw; }
+  .packing-station .po-operations-header h1 { font-size: 18px; }
+  .packing-station .po-operations-header .ps-session-name { max-width: 27vw; padding: 4px 6px; }
+  .packing-station .po-operations-header .ps-session-name strong { font-size: 15px; }
+  .packing-station .po-operations-header button.ps-lock { font-size: 12px; padding: 8px; max-width: 32vw; }
 }
