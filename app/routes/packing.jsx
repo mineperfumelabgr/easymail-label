@@ -50,14 +50,14 @@ export async function loader({request}){
         {staff:await db.employee.findMany({where:{shop:identity.shop},select:{id:true,name:true,packingEnabled:true},orderBy:{name:"asc"}})};
       return data({...extra,mode:"active",view:requested,employee:identity.employee,manager},{headers:noStoreHeaders()});
     }
-    const view=["overview","packing","handover","history","printer","voice","rework"].includes(requested)?requested:"overview";
+    const view=["overview","packing","handover","history","printer","voice","products","rework"].includes(requested)?requested:"overview";
     if(view==="packing"){
       const page=await loadPackingPage(request,admin,identity.shop,identity.employee.id);
       return data({...page,manager,view,mode:"active"},{headers:noStoreHeaders()});
     }
     const base={view,manager,mode:"active",employee:identity.employee};
     if(view==="rework")return redirect("/packing?view=packing");
-    if(view==="printer"||view==="voice")return data(base,{headers:noStoreHeaders()});
+    if(view==="products"||view==="printer"||view==="voice")return data(base,{headers:noStoreHeaders()});
     if(view==="overview"){
       const [overview,ownCount]=await Promise.all([loadOverview(admin,identity.shop),db.packingStationPending.count({where:{shop:identity.shop,employeeId:identity.employee.id}})]);
       return data({...base,overview,ownCount},{headers:noStoreHeaders()});

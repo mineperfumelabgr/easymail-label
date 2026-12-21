@@ -1,3 +1,4 @@
+import ProductLabels from "./ProductLabels";
 import {useTranslation} from "../components/Language";
 import {useEffect,useState,useRef} from "react";
 import {Form,Link,useFetcher,useLoaderData} from "react-router";
@@ -9,7 +10,7 @@ const formatTime=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"
 export function OperationsNav({view,activeBatch=false}){
   const tr=useTranslation();
   const {manager}=useLoaderData();
-  const sections=[["overview",tr("Overview"),"▦"],["packing",tr("Packing Station"),"▣"],["handover",tr("Daily Handover"),"⇥"],["history",tr("History"),"↺"],["voice",tr("Voice settings"),"♫"],["printer",tr("Printer settings"),"⚙"]];
+  const sections=[["overview",tr("Overview"),"▦"],["packing",tr("Packing Station"),"▣"],["handover",tr("Daily Handover"),"⇥"],["products",tr("Product labels"),"▤"],["history",tr("History"),"↺"],["voice",tr("Voice settings"),"♫"],["printer",tr("Printer settings"),"⚙"]];
   if(manager)sections.push(["performance",tr("Performance"),"▥"],["staff",tr("Employees"),"♙"]);
   return <nav className="po-nav" aria-label={tr("Warehouse navigation")}>{sections.map(([key,label,icon])=><Link key={key} to={"/packing?view="+key} aria-current={key===view?"page":undefined} onClick={e=>{if(key===view&&["handover","history"].includes(view)){e.preventDefault();document.querySelector(".po-operations .po-panel")?.scrollIntoView({block:"start"});return;}if(activeBatch&&key!==view&&!window.confirm(tr("Leave packing? Assigned orders stay reserved, but unsubmitted product checks must be repeated.")))e.preventDefault();}}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>;
 }
@@ -136,9 +137,9 @@ export default function PackingOperations(){
     return ()=>cancelAnimationFrame(frame);
   },[page.view,page.query,page.handover?.date]);
   return <main className="packing-station ps-standalone po-operations">
-    <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · WAREHOUSE")}</p><h1>{page.view==="overview"?tr("Overview"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1><p>{tr("Signed in · ")}{page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>{tr("Lock station")}</button></fetcher.Form></header>
+    <header className="ps-header"><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · WAREHOUSE")}</p><h1>{page.view==="products"?tr("Product labels"):page.view==="overview"?tr("Overview"):page.view==="handover"?tr("Daily Handover"):tr("History")}</h1><p>{tr("Signed in · ")}{page.employee.name}</p></div><fetcher.Form method="post"><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" disabled={fetcher.state!=="idle"}>{tr("Lock station")}</button></fetcher.Form></header>
     <OperationsNav view={page.view}/>
-    {page.view==="overview"?<section className="ps-panel po-panel po-overview"><section className="po-summary-block" aria-labelledby="today-summary"><div className="po-summary-heading"><h2 className="po-summary-title" id="today-summary">{tr("Today's overview")}</h2><time>{page.overview.today}</time></div><div className="po-metrics">
+    {page.view==="products"?<ProductLabels/>:page.view==="overview"?<section className="ps-panel po-panel po-overview"><section className="po-summary-block" aria-labelledby="today-summary"><div className="po-summary-heading"><h2 className="po-summary-title" id="today-summary">{tr("Today's overview")}</h2><time>{page.overview.today}</time></div><div className="po-metrics">
       <Metric label={tr("Waiting to pack")} value={page.overview.waiting==null?"—":page.overview.waiting+(page.overview.hasMore?"+":"")} description={page.overview.waitingPickup==null?tr("Unassigned eligible orders"):page.overview.waitingPickup+tr(" store pickups included")}/>
       <Metric label={tr("Assigned")} value={page.overview.assigned} description={page.overview.awaitingLabel+tr(" awaiting completion review")}/>
       <Metric label={tr("Packed today")} value={page.overview.packed} description={tr("Shipping labels verified or store pickup ready")}/>

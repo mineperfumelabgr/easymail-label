@@ -1,4 +1,5 @@
 export default {
+  "Product labels":"Ετικέτες προϊόντων",
   "Cancel rework":"Ακύρωση επανεργασίας",
   "Cancelling…":"Ακύρωση σε εξέλιξη…",
   "Go back":"Πίσω",
