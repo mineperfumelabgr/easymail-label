@@ -499,14 +499,17 @@
   padding: 14px 18px;
   font-size: 18px;
   text-align: center;
-  background: #1857bb;
-  border-color: #1857bb;
+  background: #0649bd;
+  border-color: #0649bd;
   color: #fff;
 }
 .packing-station .po-panel button.po-close-day:enabled:hover { background: #13489d; }
 .packing-station .po-panel button.po-close-day:enabled:active { background: #103b80; }
 .packing-station .po-panel button.po-close-day:disabled {
-  background: #dce5f2;
-  border-color: #b6c6dc;
-  color: #465970;
+  background: #375786;
+  border-color: #29476e;
+  color: #fff;
+  opacity: 1;
+  cursor: not-allowed;
 }
+.packing-station .po-panel button.po-close-day:disabled::before { content: "\\1F512\\FE0E"; }
