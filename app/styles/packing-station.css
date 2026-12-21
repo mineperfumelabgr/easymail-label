@@ -512,4 +512,4 @@
   opacity: 1;
   cursor: not-allowed;
 }
-.packing-station .po-panel button.po-close-day:disabled::before { content: "\\1F512\\FE0E"; }
+.packing-station .po-panel button.po-close-day:disabled::before { content: "🔒"; }
