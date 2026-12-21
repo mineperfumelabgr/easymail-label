@@ -86,7 +86,7 @@ function Handover({handover}){
       {issue&&!android&&<p>{tr("Use the Android station for automatic A4 printing.")}</p>}
       {confirm==="day"?<div><p>{tr("Confirm ")}{d.date}{tr("? All parcels must be physically ready. Courier closures cannot be undone here.")}</p>
       <button disabled={!!blockedDay} onClick={closeDay}>{tr("Confirm closure")}</button> <button className="ps-secondary" onClick={()=>setConfirm("")}>{tr("Cancel")}</button></div>:
-      <div style={{marginTop:10}}><button className="ps-primary" disabled={!!blockedDay} onClick={()=>setConfirm("day")}>{tr("Close shipping day")}</button></div>}
+      <div style={{marginTop:10}}><button className="po-close-day" disabled={!!blockedDay} onClick={()=>setConfirm("day")}>{tr("Close shipping day")}</button></div>}
       {busy&&fetcher.formData?.get("intent")==="closeDay"&&<p role="status">{tr("Checking parcels & processing handover… ")}<progress/></p>}
       {!busy&&fetcher.data?.day&&dismiss!==fetcher.data&&<dialog open style={{position:"fixed",top:"28%",maxWidth:"80vw",zIndex:1000,border:0,borderRadius:18,boxShadow:"0 6px 70px #0004"}}><h3 style={{color:"#187446"}}>{tr("✓ Handover summary")}</h3><p>{tr(fetcher.data.message)}</p><button onClick={()=>close(fetcher.data)}>{tr("OK")}</button></dialog>}
     </div>
