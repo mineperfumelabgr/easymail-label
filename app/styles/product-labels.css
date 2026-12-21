@@ -1,0 +1,131 @@
+.pl-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(460px, 92vw);
+  max-height: 90dvh;
+  border: 0;
+  border-radius: 20px;
+  padding: 24px;
+  color: #192838;
+  background: white;
+  font: inherit;
+  box-shadow: 0 20px 70px #0003;
+}
+.pl-dialog::backdrop {
+  background: #101b2db0;
+}
+.pl-dialog h2 {
+  margin: 8px 0;
+}
+.pl-dialog small {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #527071;
+}
+.pl-dialog canvas {
+  display: block;
+  max-height: 62dvh;
+  max-width: 100%;
+  margin: 12px auto;
+  border: 1px solid #ddd;
+}
+.pl-dialog button,
+.packing-station .pl button,
+.pl-tools label {
+  cursor: pointer;
+  min-height: 44px;
+  background: white;
+  border: 1px solid #cbd6da;
+  border-radius: 12px;
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 650;
+  color: #223548;
+}
+.pl-dialog button {
+  width: 100%;
+  min-height: 54px;
+  margin-top: 12px;
+}
+.pl-dialog button.pl-back,
+.packing-station .pl button.pl-send,
+.packing-station .pl button[aria-pressed="true"] {
+  color: white;
+  background: #193644;
+  border-color: #193644;
+}
+.pl-dialog button:disabled,
+.packing-station .pl button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pl-tools,
+.pl-row,
+.pl-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pl-tools {
+  margin: 8px 0 12px;
+}
+.pl-tools strong {
+  margin-right: auto;
+}
+.pl-tools label {
+  display: flex;
+  align-items: center;
+}
+.pl .pl-search {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px;
+  font-size: 17px;
+  border-radius: 12px;
+  border: 1px solid #c0cdd6;
+}
+.pl-row {
+  padding: 10px 0;
+  border-bottom: 1px solid #dfe5eb;
+}
+.packing-station .pl button.pl-name {
+  flex: 1;
+  min-width: 170px;
+  text-align: left;
+  border: 0;
+  overflow-wrap: anywhere;
+  padding-left: 4px;
+}
+.pl-name small {
+  display: block;
+  color: #546a7b;
+  margin-top: 5px;
+}
+.pl-step b {
+  min-width: 26px;
+  text-align: center;
+}
+.pl-step button {
+  min-width: 44px;
+}
+.pl footer {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  z-index: 2;
+  padding: 4px 0;
+}
+.pl footer .pl-send {
+  flex: 1;
+}
+@media (max-width: 550px) {
+  .packing-station .pl button.pl-name {
+    flex-basis: 100%;
+  }
+  .pl-row {
+    justify-content: space-between;
+  }
+}

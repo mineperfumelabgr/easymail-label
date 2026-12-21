@@ -1,3 +1,4 @@
+import {ProductHelp} from "./ProductLabels";
 import AssignmentDialog from "./AssignmentDialog";
 import {createPortal} from "react-dom";
 import "../styles/scan-feedback.css";
@@ -307,8 +308,9 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
           </form>
           <small>{tr("Scan with your scanner. Enter confirms automatically and advances after the required quantity.")}</small>
           <ProductPackagingGuide key={line.id} line={line} scannerRef={input}/>
-          {!notice?.error&&<button type="button" className="ps-secondary ps-manual-trigger" disabled={busy||!!warning} onClick={()=>{setManualOpen(v=>!v);setManualReason("");}} aria-expanded={manualOpen}>{tr("Unable to scan barcode")}</button>}
-          {manualOpen&&<div className="ps-exception"><strong>{tr("Verify one item manually")}</strong><small>{tr("Check the actual product and size: ")}{line.title} · {line.variantTitle}{tr(". This exception is recorded.")}</small><fieldset><legend>{tr("Reason")}</legend>{Object.entries(manualReasons).map(([id,label])=><label key={id}><input type="radio" name="manual-reason" value={id} checked={manualReason===id} onChange={()=>setManualReason(id)}/>{tr(label)}</label>)}</fieldset><div className="ps-actions"><button type="button" disabled={busy||!manualReason} onClick={confirmManual}>{tr("Confirm 1 item manually")}</button><button type="button" className="ps-secondary" onClick={()=>{setManualOpen(false);setManualReason("");}}>{tr("Cancel")}</button></div></div>}
+          {!notice?.error&&<button type="button" className="ps-secondary ps-manual-trigger" disabled={busy||!!warning} onClick={()=>{setManualOpen(manualOpen?false:"help");setManualReason("");}} aria-expanded={!!manualOpen}>{language==="el"?"Βοήθεια προϊόντος":"Product help"}</button>}
+          {manualOpen==="help"&&<ProductHelp key={line.id} line={line} close={()=>setManualOpen(false)} manual={()=>setManualOpen(true)}/>}
+          {manualOpen===true&&<div className="ps-exception"><strong>{tr("Verify one item manually")}</strong><small>{tr("Check the actual product and size: ")}{line.title} · {line.variantTitle}{tr(". This exception is recorded.")}</small><fieldset><legend>{tr("Reason")}</legend>{Object.entries(manualReasons).map(([id,label])=><label key={id}><input type="radio" name="manual-reason" value={id} checked={manualReason===id} onChange={()=>setManualReason(id)}/>{tr(label)}</label>)}</fieldset><div className="ps-actions"><button type="button" disabled={busy||!manualReason} onClick={confirmManual}>{tr("Confirm 1 item manually")}</button><button type="button" className="ps-secondary" onClick={()=>{setManualOpen(false);setManualReason("");}}>{tr("Cancel")}</button></div></div>}
         </div>}
       </div>;
     })}</div>

@@ -1,3 +1,4 @@
+import {PRODUCT_PAPER,productFit,MAX_BATCH} from "./product-labels.js";
 import {pickupCode} from "./packing-metrics";
 import {joinBytes} from "./thermal-label.js";
 import {PAPER,dotsFor,fitLabel,labelCommands,compressionTestCommands,COMPRESSIONS} from "./thermal-label.js";
@@ -93,43 +94,68 @@ async function pdfLibrary(){
   if(!pdfjsPromise)pdfjsPromise=import("pdfjs-dist/legacy/build/pdf.mjs").then(lib=>{lib.GlobalWorkerOptions.workerSrc=workerUrl;return lib;});
   try{return await pdfjsPromise;}catch(e){pdfjsPromise=null;throw e;}
 }
-async function rasterCommands(pdfBase64,settings,onProgress){
+async function rasterCommands(pdfBase64,settings,onProgress,product=false,preview=null){
   const pdfjs=await pdfLibrary();
-  const bytes=Uint8Array.from(atob(pdfBase64),c=>c.charCodeAt(0));
+  const bytes=product?new Uint8Array(pdfBase64):Uint8Array.from(atob(pdfBase64),c=>c.charCodeAt(0));
   const task=pdfjs.getDocument({data:bytes,cMapUrl:"/pdf-render-assets/v6.5.438/cmaps/",cMapPacked:true,standardFontDataUrl:"/pdf-render-assets/v6.5.438/standard_fonts/",wasmUrl:"/pdf-render-assets/v6.5.438/wasm/",iccUrl:"/pdf-render-assets/v6.5.438/iccs/",isEvalSupported:false,useSystemFonts:true,enableXfa:false});
   try{
     const pdf=await task.promise;
     if(!pdf.numPages||pdf.numPages>20)throw new Error("Unsupported number of label pages. Open the original PDF.");
-    const width=dotsFor(PAPER.widthMm,settings.dpi),height=dotsFor(PAPER.heightMm,settings.dpi),margin=dotsFor(2,settings.dpi);
+    if(product&&pdf.numPages!==1)throw new Error("Select a single-page PDF.");
+    const paper=product?PRODUCT_PAPER:PAPER;
+    const width=dotsFor(paper.widthMm,settings.dpi),height=dotsFor(paper.heightMm,settings.dpi),margin=dotsFor(product?1:2,settings.dpi);
     const jobs=[];
     for(let i=1;i<=pdf.numPages;i++){
       onProgress?.("Preparing label "+i+" / "+pdf.numPages+"…");
       const page=await pdf.getPage(i);
       const base=page.getViewport({scale:1});
-      const fit=fitLabel(base.width,base.height,width,height,margin);
+      const fit=product?productFit(base.width,base.height,width,height,margin,settings.dpi):fitLabel(base.width,base.height,width,height,margin);
       const vp=page.getViewport({scale:fit.scale,rotation:(page.rotate+fit.rotate)%360});
       const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
       try{
         const ctx=canvas.getContext("2d",{willReadFrequently:true});
         if(!ctx)throw new Error("Could not render label.");
         await page.render({canvas,viewport:vp,transform:[1,0,0,1,fit.dx,fit.dy],background:"#ffffff",intent:"print"}).promise;
-        jobs.push(labelCommands({rgba:ctx.getImageData(0,0,width,height).data,width,height,dpi:settings.dpi,flip:settings.flip,compression:settings.compression||"raw"}));
+        if(preview){
+          preview.width=width;preview.height=height;
+          preview.getContext("2d").drawImage(canvas,0,0);
+          return;
+        }
+        jobs.push(labelCommands({paper,rgba:ctx.getImageData(0,0,width,height).data,width,height,dpi:settings.dpi,flip:settings.flip,compression:settings.compression||"raw"}));
       }finally{canvas.width=0;canvas.height=0;page.cleanup();}
     }
     return jobs;
   }finally{await task.destroy();}
 }
-export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null}={}){
+export function previewProduct(bytes,canvas){
+  return rasterCommands(bytes,printerSettings(),null,true,canvas);
+}
+async function prepareProducts(products,settings,onProgress){
+  const jobs=[];
+  for(const entry of products){
+    if(!Number.isInteger(entry.count)||entry.count<1||jobs.length+entry.count>MAX_BATCH)throw Error("Invalid label quantity.");
+    const [job]=await rasterCommands(await entry.read(),settings,onProgress,true);
+    for(let i=0;i<entry.count;i++)jobs.push(job);
+  }
+  return jobs;
+}
+export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null,products=null}={}){
+  const roll=products?"90 × 210":"100 × 170";
+  if(typeof window!=="undefined"&&localRead("mine.label.roll")!==roll&&(products||localRead("mine.label.roll"))){
+    const message=document.querySelector(".stationLocale")?.lang==="el"?"Επιβεβαίωσε το ρολό":"Confirm label roll";
+    if(!window.confirm(message+" · "+roll+" mm"))throw Error("Printing cancelled.");
+  }
   if(printing)throw new Error("A label is already being sent.");
+  localSave("mine.label.roll",roll);
   printing=true;let attempted=false,sent=0,total=0;
   const path=settings.path==="fff2"?"fff2":"original";
   try{
     onProgress?.("Connecting to VEVOR…");
     // Permission/chooser is initiated before the first await in this handler.
     await connectPrinter({path});
-    onProgress?.(pickup?"Preparing pickup label…":"Preparing original courier PDF…");
+    onProgress?.(products?"Preparing product labels…":pickup?"Preparing pickup label…":"Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=products?await prepareProducts(products,settings,onProgress):pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;
