@@ -1,3 +1,4 @@
+import {isManager} from "../services/station-admin.server";
 import db from "../db.server";
 import {
   deviceFor,
@@ -34,6 +35,7 @@ async function respond(request, post) {
         identity.shop,
         identity.employee.name,
         input,
+        ["group", "target"].includes(input.op) && isManager(identity),
       ),
       { headers },
     );

@@ -6,7 +6,7 @@ const mocks = {
     "export default new Proxy({},{get:(_,key)=>globalThis.vis.db[key]})",
   "packing-access.server": `export const deviceFor=()=>globalThis.vis.device,packingIdentity=()=>globalThis.vis.identity,checkOrigin=()=>{},noStoreHeaders=()=>({}),checkPackingPin=()=>({employee:globalThis.vis.employee}),packingAdmin=()=>({})`,
   "station-admin.server": `export const isManager=i=>i.employee?.id==='owner'`,
-  "retail.server": `export const badge=()=>({enabled:true}),retail=()=>({enabled:true}),retailError=()=>({error:'sync'})`,
+  "retail.server": `export const badge=()=>({enabled:true}),retail=(_a,_s,_n,_i,manager)=>({enabled:true,manager}),retailError=()=>({error:'sync'})`,
 };
 const bundle = await build({
   stdin: {
@@ -114,4 +114,27 @@ test("hidden by default, device-scoped switch, expires, no replay, hidden API bl
     403,
   );
   assert.equal((await (await call({}, api.loader)).json()).enabled, false);
+});
+test("tablet grants manager privileges only for owner shelf targets", async () => {
+  const s = reset();
+  s.row = { shop: "x", deviceId: "d", visible: true };
+  for (const id of ["owner", "staff"]) {
+    s.identity = { shop: "x", deviceId: "d", employee: { id } };
+    for (const op of [
+      "group",
+      "target",
+      "enable",
+      "correct",
+      "prepare",
+      "count",
+    ]) {
+      const result = await (
+        await call({ op, employee: id, manager: true }, api.action)
+      ).json();
+      assert.equal(
+        result.manager,
+        id === "owner" && ["group", "target"].includes(op),
+      );
+    }
+  }
 });

@@ -1,4 +1,5 @@
 export default {
+  "Retail Stock":"Φυσικό κατάστημα",
   "Product labels":"Ετικέτες προϊόντων",
   "Cancel rework":"Ακύρωση επανεργασίας",
   "Cancelling…":"Ακύρωση σε εξέλιξη…",
