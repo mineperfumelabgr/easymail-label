@@ -1,3 +1,4 @@
+import {packedContents} from "../services/reopened-order";
 import {ProductHelp} from "./ProductLabels";
 import AssignmentDialog from "./AssignmentDialog";
 import {createPortal} from "react-dom";
@@ -156,6 +157,10 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     try{window.speechSynthesis?.getVoices();}catch{/* optional on older tablets */}
     return stopScanVoice;
   },[language]);
+  const reopened=!!(task.station&&order.voucherChoice&&!order.pickup&&!order.rework);
+  const [mode,setMode]=useState(reopened?"choose":"scan");
+  const packed=reopened&&mode==="packed", choosing=reopened&&mode==="choose";
+  const el=language==="el";
   const [counts,setCounts]=useState({});
   const [checks,setChecks]=useState([]);
   const [manualOpen,setManualOpen]=useState(false);
@@ -181,7 +186,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
-  const canStart=!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
+  const canStart=mode==="scan"&&!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
     const timer=setTimeout(()=>sound("prompt",language,1,undefined,activeLine),0);
@@ -190,9 +195,9 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
   const step=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
-  const stage=step==="shipping"&&!flyer?"flyer":step;
+  const stage=choosing?"choose":packed?"shipping":step==="shipping"&&!flyer?"flyer":step;
   useEffect(()=>{
-    if(stage==="products"||warning||!employee)return;
+    if(stage==="choose"||stage==="products"||warning||!employee)return;
     const prompt=stage==="shipping"&&order.pickup?"bag":stage;
     const timer=setTimeout(()=>announceStep(language,prompt,samples),notice?850:35);
     return ()=>clearTimeout(timer);
@@ -278,13 +283,29 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     const data=new FormData();
     for(const [key,value] of Object.entries({...task.work.fields(),pickupBarcode:code,...shipping,intent:order.rework?"reworkPrint":"complete",reworkId:order.rework||"",orderId:order.id,employee,flyer:flyer?"yes":"no",note:acknowledgedNote||"",samples:String(confirmedSamples),wishes:wishesConfirmed?"yes":"no"}))data.set(key,value);
     data.set("checks",JSON.stringify(checks));
+    if(packed){
+      data.set("alreadyPacked","yes");
+      data.set("packedSession",task.session);
+      data.set("packedContents",packedContents(lines));
+      data.set("note",note);
+    }
     fetcher.submit(data,{method:"post"});
   }
   return <section className={"ps-panel ps-work-panel "+(order.pickup?"ps-pickup-work":"")} aria-label={tr("Current order")}>
     {notice&&!notice.manual&&<ScanFeedback notice={notice} onConfirm={()=>setNotice(null)}/>}
     {order.pickup&&<div className="ps-pickup-banner"><PsIcon name="box"/> <div><strong>{tr("Store pickup")}</strong><small>{tr("Prepare the shopping bag for collection. No courier label is required.")}</small></div></div>}{warning&&<p role="alert" className="ps-feedback ps-error">{tr(warning)}</p>}
 
-    {!productsComplete&&<>
+    {(choosing||packed)&&<section className="ps-parcel-choice" ref={choosing?nextAction:undefined} tabIndex={-1}>
+      <h3>{choosing?(el?"Είναι ήδη έτοιμο το δέμα;":"Is the parcel already packed?"):tr("Already packed")}</h3>
+      <strong>{order.name} · {order.recipient||order.customerName}</strong>
+      {lines.map(l=><div key={l.id}>{l.quantity} × {l.title} {l.variantTitle}</div>)}
+      {note&&<p className="ps-note" style={{whiteSpace:"pre-wrap"}}>{note}</p>}
+      {choosing&&<>
+        <button type="button" className="ps-primary" disabled={busy||!!warning||!lines.length} onClick={()=>setMode("packed")}>{el?"Ήδη συσκευασμένο · Μόνο ετικέτα":"Already packed · Label only"}</button>
+        <button type="button" className="ps-secondary" disabled={busy||!!warning||!lines.length} onClick={()=>setMode("scan")}>{el?"Νέα συσκευασία · Σάρωση προϊόντων":"Repack · Scan products"}</button>
+      </>}
+    </section>}
+    {mode==="scan"&&!productsComplete&&<>
 
 
     <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("PRODUCT CHECK")}</p><strong>{productsComplete?tr("All products verified"):tr("Scan one product at a time")}</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label={tr("Products verified")}/><small>{productsComplete?tr("Product check complete"):(required-verified)+tr(" item(s) left to scan")}</small></div>
@@ -328,9 +349,9 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
         width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 40%",borderRadius:12}}/>
       <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{tr("Package scented & flyer added")}</button>
     </section>}
-    {complete&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
-    {order.voucherChoice&&<p className="ps-feedback ps-info" role="status">{order.voucherChoice.mode==="reuse"?<strong>{tr("Reprint voucher")} · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</strong>:<strong>{language==="el"?"Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση.":"A new label will be issued when you press Print."}</strong>}</p>}
-    {!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
+    {complete&&!packed&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
+    {!choosing&&order.voucherChoice&&<p className="ps-feedback ps-info" role="status">{order.voucherChoice.mode==="reuse"?<strong>{tr("Reprint voucher")} · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</strong>:<strong>{language==="el"?"Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση.":"A new label will be issued when you press Print."}</strong>}</p>}
+    {!choosing&&!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
       <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>{tr("Shipping settings")}</strong><small>{shipping.carrier||tr("Choose courier")} · {shipping.pickupDate} · {codEnabled?tr("COD €")+shipping.amount:tr("No collection")} · {shipping.pieces}{tr(" parcel(s)")}</small></span><span className="ps-touch-expand" aria-hidden="true"></span></summary>
       <div className="ps-option-grid">
         <label className="ps-field">{tr("Courier")}<select value={shipping.carrier} onChange={e=>patchShipping("carrier",e.target.value)}><option value="">{tr("Choose courier")}</option><option>ACS</option><option>Geniki</option></select></label>
@@ -354,7 +375,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     {complete&&!pickup&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
       <button className="ps-primary ps-print-wide" type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
         <PsIcon name="print"/>{busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):order.voucherChoice?.mode==="reuse"?tr("Reprint voucher"):order.voucherChoice?tr("Print new label"):tr("Print voucher")}</button></div>}
-    <div className="ps-minor-actions" hidden={sending}><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{tr(" Reset scans")}</button><button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
+    <div className="ps-minor-actions" hidden={sending}>{!choosing&&<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{if(reopened)setMode("choose");stopScanVoice();change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{reopened?(el?"Αλλαγή επιλογής":"Change choice"):tr(" Reset scans")}</button>}<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
     <dialog ref={skipDialog} className="ps-skip-dialog" aria-label={tr("Skip order")} onCancel={e=>{e.preventDefault();if(!busy)setSkipOpen(false);}} onClick={e=>{if(e.target===e.currentTarget&&!busy)setSkipOpen(false);}}>
       <section className="ps-skip-modal"><div className="ps-section-heading"><h3>{tr("Skip ")}{order.name}?</h3><button type="button" className="ps-secondary ps-modal-close" aria-label={tr("Close dialog")} disabled={busy} onClick={()=>setSkipOpen(false)}>×</button></div><p>{tr("This order stays in the unfulfilled queue. ")}{order.rework?tr("The existing voucher stays linked."):order.pickup?tr("The customer will not be notified."):tr("No voucher will be created.")}</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">{tr("Remove the packed items from the packing area before continuing. Checks will be reset.")}</p>}{fetcher.data?.error&&<p role="alert" className="ps-feedback ps-error">{tr(fetcher.data.error)}</p>}<div className="ps-actions"><button type="button" className="ps-secondary" autoFocus disabled={busy} onClick={()=>setSkipOpen(false)}>{tr("Cancel")}</button><button type="button" disabled={busy} onClick={onSkip}>{busy?tr("Skipping…"):tr("Confirm skip & continue")}</button></div></section>
     </dialog>
@@ -523,7 +544,7 @@ export default function PackingStation({standalone=false}){
   const [dismissed,dismiss]=useState(null);
   const work=useWork(session,!!fetcher.data?.completed&&dismissed!==fetcher.data,lines);
   const language=useStationLanguage();
-  const task={work,language,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
+  const task={work,language,session,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
   const [direct,enable]=useState(false);
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
