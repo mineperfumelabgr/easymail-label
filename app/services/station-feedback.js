@@ -63,14 +63,18 @@ function fullGuide(){
   try{return localStorage.getItem("mine.station.sound")==="full"}catch{return false}
 }
 
+const bodyTypes = ["Body Oil", "Body Lotion", "Body Wash"];
 function productSpeech(line,language){
   const title=String(line.title||"").trim();
   const variant=String(line.variantTitle||"").trim();
   const size=(variant+" "+title).match(/\b(\d+)\s*ml\b/i);
-  const name=title.replace(/\s*[-–·/]?\s*\b\d+\s*ml\b/ig,"").trim();
+  const bodyType=bodyTypes.find(type=>variant.toLowerCase().includes(type.toLowerCase()));
+  const fragrance=title.replace(/\s*[-–·/]?\s*body collection$/i,"").trim()||title;
+  const name=fragrance.replace(/\s*[-–·/]?\s*\b\d+\s*ml\b/ig,"").trim();
   const key=name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
   const italian=new Map([["alleria","Allèria"],["sigpepper","Signor Pepper"],["vanigliaemu","Vaniglia e mù"],["carme","Carmè"],["vesevo","Vesèvo"]]);
   const parts=[[italian.has(key)?"it":"en",italian.get(key)||name]];
+  if(bodyType&&!name.toLowerCase().includes(bodyType.toLowerCase()))parts.push(["en",bodyType]);
   if(size)parts.push(language==="el"?["el",size[1]+" μιλιλίτρα"]:["en",size[1]+" milliliters"]);
   return parts;
 }
@@ -208,7 +212,7 @@ export function useWork(session,paused,lines){
 
 export function greekName(title){return productSpeech({title},"el")[0][1]}
 export function greekPhrases(){
- return ["Καλώς ήρθες","Σωστό","Λάθος",...["","ACS","Geniki"].map(c=>completionMessage(true,c)),
+ return [...bodyTypes,"Καλώς ήρθες","Σωστό","Λάθος",...["","ACS","Geniki"].map(c=>completionMessage(true,c)),
  ...ordinals.el.slice(1).map((_,i)=>productName("el",i+1)),
  ...[2,20,50,100,250].map(n=>n+" μιλιλίτρα"),
  ...Object.values(stepPrompts(2)).map(p=>p[1]),...[4,6,8,10].map(n=>stepPrompts(n).samples[1])];
