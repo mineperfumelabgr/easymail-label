@@ -1,0 +1,179 @@
+.packing-station .store-stock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  scroll-margin-top: 10px;
+}
+.store-stock fieldset,
+.store-job,
+.store-count {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.store-head,
+.store-controls,
+.store-row,
+.store-filters,
+.store-row label,
+.store-unit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.store-head h2,
+.store-unit,
+.store-row > label,
+.store-filters input {
+  flex: 1 1 200px;
+}
+.store-stock small {
+  display: block;
+  color: #435b74;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.store-menu,
+.store-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.packing-station .store-menu button {
+  min-height: 96px;
+  font-size: 17px;
+  justify-content: space-between;
+  text-align: left;
+  padding: 18px;
+}
+.store-menu b {
+  font-size: 26px;
+}
+.packing-station .store-stock button.store-primary:enabled {
+  background: #1857bb;
+  color: white;
+  border-color: #1857bb;
+  min-height: 52px;
+  font-size: 16px;
+}
+.packing-station .store-stock button.store-primary:enabled:hover {
+  background: #13489d;
+}
+.store-stock :is(input, select):not([type="checkbox"]) {
+  min-width: 0;
+  border: 1px solid #aebfd0;
+  border-radius: 10px;
+  background: white;
+  color: #172536;
+  min-height: 48px;
+  font: inherit;
+  padding: 10px;
+}
+.store-stock input[type="number"] {
+  width: 82px;
+}
+.store-stock input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  accent-color: #1857bb;
+  flex: none;
+}
+.store-stock .store-reader input {
+  width: 100%;
+  text-align: center;
+  box-sizing: border-box;
+}
+.store-row,
+.store-groups > .store-controls,
+.store-count,
+.store-pick {
+  border: 1px solid #d5e0eb;
+  border-radius: 14px;
+  padding: 12px;
+}
+.store-row[data-picked="true"],
+.store-count,
+.store-pick {
+  background: #edf5ff;
+  border-color: #8bb3e8;
+}
+.store-controls {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+.store-pick,
+.store-groups > .store-controls {
+  margin: 0;
+  justify-content: space-between;
+}
+.store-row > label,
+.store-unit {
+  flex-wrap: nowrap;
+  min-width: 0;
+  cursor: pointer;
+}
+.store-unit div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.store-unit img {
+  width: 64px;
+  height: 70px;
+  object-fit: contain;
+  flex: none;
+  border-radius: 8px;
+  background: white;
+}
+.store-unit strong,
+.store-controls strong {
+  font-size: 18px;
+}
+.store-job {
+  text-align: center;
+  width: 100%;
+  gap: 16px;
+}
+.store-job .store-unit {
+  flex-direction: column;
+  gap: 10px;
+}
+.store-job .store-unit img {
+  width: 100%;
+  height: clamp(120px, 22vh, 230px);
+}
+.store-job .store-unit strong {
+  font-size: clamp(22px, 3vw, 32px);
+}
+.store-job > .store-controls {
+  margin: 0;
+  justify-content: space-between;
+}
+.store-job .ps-pack-guide {
+  text-align: left;
+}
+.store-stock .store-count {
+  position: sticky;
+  top: 4px;
+  z-index: 2;
+  gap: 8px;
+}
+@media (max-width: 620px) {
+  .store-row > .store-controls {
+    flex-basis: 100%;
+  }
+  .store-head h2 {
+    flex-basis: 120px;
+  }
+  .store-filters select {
+    flex: auto;
+  }
+  .store-stock .store-count {
+    position: static;
+  }
+}

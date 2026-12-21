@@ -1,6 +1,6 @@
 import {loadGreekVoice,prepareStationVoice,welcomeStation,unlockStationAudio} from "../services/station-feedback";
 import RetailSettings from "../components/RetailSettings";
-import RetailSwitch from "../components/RetailSwitch";
+import "../styles/retail.css";
 import {useTranslation,useStationLanguage} from "../components/Language";
 import StationAdmin from "../components/StationAdmin";
 import {isManager,staffAction} from "../services/station-admin.server";
@@ -44,6 +44,11 @@ export async function loader({request}){
     }catch{return data({error:"Could not load products. Close and reopen to retry."},{headers:noStoreHeaders()});}}
     const requested=p.get("view");
     const manager=isManager(identity);
+    if(requested==="retail"){
+      const visible=await db.retailVisibility.findFirst({where:{deviceId:identity.deviceId,shop:identity.shop,visible:true}});
+      if(!visible||!(await db.retailStock.findUnique({where:{shop:identity.shop},select:{enabled:true}}))?.enabled)return redirect("/packing?view=overview");
+      return data({mode:"active",view:requested,employee:identity.employee,manager},{headers:noStoreHeaders()});
+    }
     if(requested==="performance"||requested==="staff"){
       if(!manager)return redirect("/packing",{headers:noStoreHeaders()});
       const extra=requested==="performance"?await performanceData(request,identity):
@@ -186,7 +191,7 @@ function StationPage(){
     return ()=>clearInterval(timer);
   },[page.mode,page.view,page.own?.length,revalidator.state,revalidator.revalidate]);
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
-  return page.mode==="active"?<>{page.employee&&<RetailSwitch key={page.employee.id} employee={page.employee.id} idle={page.view==="overview"&&!page.ownCount}/>}<PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
+  return page.mode==="active"?<><PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
 
 

@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { useStationLanguage } from "./Language";
 import { ProductPackagingGuide } from "./ProductPackagingGuide";
 import { announceProduct, stopScanVoice } from "../services/station-feedback";
-import "../styles/retail.css";
+import { useLocation, useNavigate } from "react-router";
+import "../styles/store-panel.css";
 
 async function request(employee, input) {
   const response = await fetch(
@@ -18,15 +19,10 @@ async function request(employee, input) {
   );
   return response.json();
 }
-export default function RetailSwitch({ employee, idle }) {
-  const lang = useStationLanguage();
-  const t = (en, el) => (lang === "el" ? el : en);
-  const [badge, setBadge] = useState(null),
-    [open, setOpen] = useState(false);
-  const dialog = useRef(null);
-  const draft = useRef(null);
+export function useRetailBadge(employee, idle, open) {
+  const [badge, setBadge] = useState(null);
   useEffect(() => {
-    if (open) return;
+    if (open || !employee) return;
     let active = true,
       running = false;
     async function check() {
@@ -35,12 +31,11 @@ export default function RetailSwitch({ employee, idle }) {
       try {
         const b = await request(employee);
         if (!active) return;
-        if (!b.enabled) draft.current = null;
+
         setBadge(b);
         if (
           b.enabled &&
           idle &&
-          !draft.current &&
           (!b.synced || Date.now() - Date.parse(b.synced) > 120000)
         ) {
           const s = await request(employee, { op: "sync" });
@@ -62,102 +57,184 @@ export default function RetailSwitch({ employee, idle }) {
       clearInterval(timer);
     };
   }, [employee, idle, open]);
-  useEffect(() => {
-    if (!open) return;
-    const node = dialog.current;
-    const prior = document.querySelector(
-      ".ps-guided-scan input:not(:disabled), .ps-scan-card input:not(:disabled)",
-    );
-    node.showModal();
-    node.querySelector("form input")?.focus();
-    document.dispatchEvent(new Event("retail-mode"));
-    return () => {
-      node.close();
-      document.dispatchEvent(new Event("retail-mode"));
-      prior?.focus({ preventScroll: true });
-    };
-  }, [open]);
-  if (!badge?.enabled) return null;
-  const title = t("Retail Stock", "Φυσικό Κατάστημα"),
-    back = t("Packing Station", "Συσκευασία Παραγγελιών");
+  return badge;
+}
+function Target({ label, value, save, reset, t }) {
+  const [n, set] = useState(String(value));
+  useEffect(() => set(String(value)), [value]);
   return (
-    <>
-      <div className="rs-switch">
-        <b>{back}</b>
-        <button onClick={() => setOpen(true)}>
-          {title} · {badge.total}
+    <div className="store-controls">
+      <label>
+        {label}{" "}
+        <input
+          aria-label={label}
+          type="number"
+          min="0"
+          max="9999"
+          step="1"
+          value={n}
+          onChange={(e) => set(e.target.value)}
+        />
+      </label>
+      <button
+        disabled={!/^\d{1,4}$/.test(n) || Number(n) === value}
+        onClick={() => save(Number(n))}
+      >
+        {t("Save", "Αποθήκευση")}
+      </button>
+      {reset && (
+        <button className="ps-secondary" onClick={reset}>
+          {t("Use group", "Τιμή ομάδας")}
         </button>
-      </div>
-      {open && (
-        <dialog
-          ref={dialog}
-          className="rs-dialog"
-          aria-label={title}
-          onCancel={(e) => e.preventDefault()}
-        >
-          <Stock
-            draft={draft}
-            employee={employee}
-            t={t}
-            lang={lang}
-            title={title}
-            back={back}
-            close={() => {
-              dialog.current.close();
-              setOpen(false);
-            }}
-          />
-        </dialog>
       )}
-    </>
+    </div>
   );
 }
-function Stock({ draft, employee, t, lang, title, back, close }) {
+export default function RetailStock({ employee, manager }) {
+  const lang = useStationLanguage(),
+    t = (en, el) => (lang === "el" ? el : en);
+  const location = useLocation(),
+    navigate = useNavigate();
   const [data, setData] = useState(null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const [tab, setTab] = useState("prepare"),
-    [group, setGroup] = useState(""),
-    [q, setQ] = useState("");
-  const [count, setCount] = useState(null),
-    [current, setCurrent] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const [group, setGroup] = useState(""),
+    [q, setQ] = useState(""),
+    [picked, pick] = useState([]),
+    [batch, setBatch] = useState([]),
     [codes, setCodes] = useState([]);
+  const [count, setCount] = useState(null),
+    [last, setLast] = useState(""),
+    [review, setReview] = useState(false);
   const input = useRef(null),
-    lock = useRef(false);
-  const items = data?.items || [],
-    active = items.filter((i) => i.target > 0);
-  const line = items.find((i) => i.id === current);
-  const sum = (key) => items.reduce((n, i) => n + i[key], 0);
+    lock = useRef(false),
+    panel = useRef(null);
   const labels = {
-    prepare: t("To prepare", "Προς προετοιμασία"),
-    ready: t("Ready to transfer", "Έτοιμα για μεταφορά"),
-    waiting: t("Waiting for stock", "Αναμονή παραλαβής"),
-    shelf: t("Store quantity", "Τεμάχια στο κατάστημα"),
+    prepare: t("Prepare", "Προετοιμασία"),
+    ready: t("Ready to transfer", "Για μεταφορά"),
+    shelf: t("On shelf", "Στο κατάστημα"),
+    waiting: t("Waiting for stock", "Σε αναμονή"),
+    count: t("Stock count", "Απογραφή"),
+    ...(manager
+      ? { settings: t("Stock targets", "Ρυθμίσεις αποθέματος") }
+      : {}),
   };
+  const route = location.hash.slice(1);
+  const tab = Object.hasOwn(labels, route)
+    ? route
+    : route === "batch"
+      ? "prepare"
+      : "home";
+  const items = data?.items || [],
+    active = items.filter((i) => i.target > 0),
+    sum = (k) => items.reduce((n, i) => n + i[k], 0);
+  const jobs = batch
+    .map((id) => items.find((i) => i.id === id && i.prepare))
+    .filter(Boolean);
+  const line = route === "batch" ? jobs[0] : null;
+  const counting = tab === "count" && count;
+  const storeKey = "retail-count:" + employee;
+  const snapshot = JSON.stringify([
+    data?.since,
+    active.map((i) => [i.id, i.shelf]).sort(),
+  ]);
+  const storeDraft = (value) => {
+    try {
+      if (value) sessionStorage.setItem(storeKey, JSON.stringify(value));
+      else sessionStorage.removeItem(storeKey);
+    } catch {}
+  };
+  const [draft, setDraft] = useState(null);
+  useEffect(() => {
+    try {
+      setDraft(JSON.parse(sessionStorage.getItem(storeKey)));
+    } catch {}
+  }, [employee]);
+  function updateCount(values) {
+    const next = values ? { snapshot, values } : null;
+    setCount(next);
+    setDraft(next);
+    storeDraft(next);
+  }
+  function go(next, replace = false) {
+    navigate(
+      {
+        pathname: location.pathname,
+        search: location.search,
+        hash: next ? "#" + next : "",
+      },
+      {
+        replace,
+        state: { retailParent: next === "batch" ? "prepare" : "" },
+        preventScrollReset: true,
+      },
+    );
+  }
+  function back() {
+    if (
+      line &&
+      codes.length &&
+      !confirm(
+        t(
+          "Leave without saving these scans?",
+          "Έξοδος χωρίς αποθήκευση των σαρώσεων;",
+        ),
+      )
+    )
+      return;
+    if (review) {
+      setReview(false);
+      return;
+    }
+    const parent = route === "batch" ? "prepare" : "";
+    if (location.state?.retailParent === parent) navigate(-1);
+    else go(parent, true);
+  }
   const errors = {
-    login: t("Sign in again", "Συνδεθείτε ξανά"),
+    stale: t(
+      "Stock changed. Refresh and check quantities.",
+      "Το απόθεμα άλλαξε. Κάντε ανανέωση και ελέγξτε τις ποσότητες.",
+    ),
+    stock: t(
+      "Availability changed. Refresh stock.",
+      "Άλλαξε η διαθεσιμότητα. Κάντε ανανέωση.",
+    ),
     disabled: t("Disabled by admin", "Απενεργοποιήθηκε από τον διαχειριστή"),
+    login: t("Sign in again", "Συνδεθείτε ξανά"),
     barcode: t("Check barcode", "Ελέγξτε το barcode"),
     large: t("Review large POS sale", "Ελέγξτε τη μεγάλη πώληση POS"),
   };
   async function send(op, extra = {}) {
-    if (lock.current) return;
+    if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const result = await request(employee, {
         op,
         revision: data?.revision,
         ...extra,
       });
-      if (result.error || !result.enabled)
+      if (!result.enabled || result.error)
         throw Error(result.error || "disabled");
       setData(result);
-      setCount(null);
-      setCurrent("");
       setCodes([]);
+      pick((ids) =>
+        ids.filter((id) => result.items.some((i) => i.id === id && i.prepare)),
+      );
+      if (["group", "target"].includes(op))
+        setNotice(t("Target saved", "Ο στόχος αποθηκεύτηκε"));
+      if (op === "count") {
+        updateCount(null);
+        setReview(false);
+        setNotice(t("Stock count saved", "Η απογραφή αποθηκεύτηκε"));
+        backToList();
+      }
+      return true;
     } catch (e) {
+      panel.current?.scrollIntoView({ block: "start" });
       setError(
         errors[e.message] ||
           t(
@@ -165,433 +242,688 @@ function Stock({ draft, employee, t, lang, title, back, close }) {
             "Δεν έγινε επιβεβαίωση. Κάντε ανανέωση πριν δοκιμάσετε ξανά.",
           ),
       );
+      return false;
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
+  function backToList() {
+    if (location.state?.retailParent === "") navigate(-1);
+    else go("", true);
+  }
   useEffect(() => {
-    const saved = draft.current;
-    if (saved) {
-      draft.current = null;
-      setData(saved.data);
-      setCount(saved.count);
-      setCurrent(saved.current);
-      setCodes(saved.codes);
-      setTab(saved.tab);
-      setGroup(saved.group);
-      setQ(saved.q);
-      setError(saved.error);
-    } else send("sync");
+    send("sync");
   }, []);
+  useEffect(() => {
+    if (
+      !data ||
+      busy ||
+      error ||
+      !["home", "prepare", "shelf", "ready", "waiting"].includes(tab) ||
+      route === "batch" ||
+      picked.length
+    )
+      return;
+    const timer = setInterval(() => {
+      if (!document.hidden) send("sync");
+    }, 120000);
+    return () => clearInterval(timer);
+  }, [data, busy, error, tab, route, picked.length]);
+  useEffect(() => {
+    setReview(false);
+    setCodes([]);
+    if (data) setError("");
+    if (route !== "batch" && tab !== "prepare") {
+      setQ("");
+      setGroup("");
+    }
+    panel.current?.scrollIntoView({ block: "start" });
+  }, [route]);
   useEffect(() => {
     if (line) {
       announceProduct(lang, 1, line);
       return () => stopScanVoice();
     }
-  }, [current, lang]);
+  }, [line?.id, lang]);
   useEffect(() => {
-    if (!busy) input.current?.focus();
-  }, [current, count?.mode, busy]);
-  useEffect(() => {
-    if (count || current || busy || error || !data) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) send("sync");
-    }, 120000);
-    return () => clearInterval(timer);
-  }, [count, current, busy, error, data]);
-  function start(mode) {
-    setError("");
-    setQ("");
-    setGroup("");
-    setCount({
-      mode,
-      values: Object.fromEntries(
-        active.map((i) => [
-          i.id,
-          mode === "full"
-            ? 0
-            : data.since
-              ? i.shelf
-              : Math.min(i.target, Math.max(0, i.available ?? 0)),
-        ]),
-      ),
-    });
-  }
+    if (busy || review || !input.current) return;
+    const field = input.current;
+    const focus = () => field.focus({ preventScroll: true });
+    focus();
+    // A hardware scanner must also work after using a touch control.
+    function refocus(event) {
+      if (
+        event.target.closest("button, select") &&
+        !event.target.closest(".ps-pack-guide")
+      )
+        focus();
+    }
+    const root = panel.current;
+    root.addEventListener("click", refocus);
+    return () => root.removeEventListener("click", refocus);
+  }, [line?.id, !!counting, busy, review]);
+  const changed = count && count.snapshot !== snapshot;
   function adjust(id, value) {
-    setCount((c) => ({
-      ...c,
-      values: { ...c.values, [id]: Math.max(0, Math.min(9999, value)) },
-    }));
+    if (changed || busy) return;
+    updateCount({ ...count.values, [id]: Math.min(9999, Math.max(0, value)) });
+    setLast(id);
+    setError("");
+    input.current?.focus({ preventScroll: true });
   }
   function scan(e) {
     e.preventDefault();
+    if (busy || lock.current) return;
     const code = input.current.value.trim();
     input.current.value = "";
     const matches = active.filter((i) => i.codes.includes(code));
-    if (matches.length !== 1 || (line && matches[0].id !== line.id))
-      return setError(t("Wrong or unknown barcode", "Λάθος ή άγνωστο barcode"));
+    if (matches.length !== 1 || (line && matches[0].id !== line.id)) {
+      setError(t("Wrong or unknown barcode", "Λάθος ή άγνωστο barcode"));
+      return;
+    }
     setError("");
     if (line) setCodes((c) => (c.length < line.prepare ? [...c, code] : c));
-    else {
-      const id = matches[0].id;
-      setCount((c) => ({
-        ...c,
-        values: { ...c.values, [id]: c.values[id] + 1 },
-        last: id,
-      }));
-    }
+    else if (counting) adjust(matches[0].id, count.values[matches[0].id] + 1);
   }
   const scanner = (
-    <form onSubmit={scan}>
+    <form onSubmit={scan} className="store-reader">
       <input
         ref={input}
+        inputMode="none"
         autoComplete="off"
-        disabled={busy}
-        placeholder={t("Scan barcode", "Σαρώστε το barcode")}
+        placeholder={t("Scan barcode", "Σάρωση barcode")}
+        aria-label={t("Scan barcode", "Σάρωση barcode")}
       />
     </form>
   );
-  const filtered = (
-    count
-      ? active
-      : items.filter((i) =>
-          tab === "shelf" ? i.target || i.shelf : i[tab] > 0,
-        )
-  ).filter(
+  const name = (i) => [i.title, i.variantTitle].filter(Boolean).join(" · ");
+  const unit = (i) => (
+    <div className="store-unit">
+      <img alt="" src={i.image || "/packing-icon?size=192"} />
+      <div>
+        <strong>{name(i)}</strong>
+        <small>
+          {labels.shelf} {i.shelf} / {i.target} · {t("Upstairs", "Επάνω")}{" "}
+          {i.free}
+        </small>
+      </div>
+    </div>
+  );
+  const filtered = items.filter(
     (i) =>
+      (tab === "count"
+        ? i.target > 0
+        : tab === "settings"
+          ? true
+          : tab === "shelf"
+            ? i.target || i.shelf
+            : i[tab] > 0) &&
       (!group || group === i.group) &&
       [i.title, i.variantTitle, ...i.codes]
         .join(" ")
         .toLowerCase()
-        .includes(q.toLowerCase()),
+        .includes(q.trim().toLowerCase()),
   );
-  const discard = () =>
-    !(count || codes.length) ||
-    window.confirm(
-      t(
-        "Discard unconfirmed scans and counts?",
-        "Να διαγραφούν οι μη επιβεβαιωμένες σαρώσεις και μετρήσεις;",
-      ),
+  const selected = items.filter((i) => i.prepare && picked.includes(i.id));
+  const all =
+    filtered.length > 0 && filtered.every((i) => picked.includes(i.id));
+  const groupName = (k) => (k === "Other" ? t("Other", "Άλλα") : k);
+  function beginCount(existing) {
+    if (
+      draft &&
+      !confirm(t("Replace draft?", "Αντικατάσταση πρόχειρης απογραφής;"))
+    )
+      return;
+    setLast("");
+    updateCount(
+      Object.fromEntries(active.map((i) => [i.id, existing ? i.shelf : 0])),
     );
-  const unit = (i) => (
-    <>
-      <img alt="" src={i.image || "/packing-icon?size=192"} />
-      <div>
-        <strong>
-          {i.title} {i.variantTitle}
-        </strong>
-        <small>
-          {labels.shelf} · {i.shelf} / {i.target} &nbsp;{" "}
-          {t("Free upstairs", "Διαθέσιμα επάνω")} · {i.free}
-        </small>
-      </div>
-    </>
+  }
+  function start(ids) {
+    setBatch(ids);
+    go("batch");
+  }
+  function advance() {
+    const rest = jobs.slice(1).map((i) => i.id);
+    setBatch(rest);
+    setCodes([]);
+    setError("");
+    if (!rest.length) {
+      if (location.state?.retailParent === "prepare") navigate(-1);
+      else go("prepare", true);
+    } else panel.current?.scrollIntoView({ block: "start" });
+  }
+  async function done() {
+    if (
+      codes.length < line.prepare &&
+      !confirm(
+        t(
+          "Save these units and leave the rest to prepare?",
+          "Να αποθηκευτούν αυτά τα τεμάχια και να μείνουν τα υπόλοιπα για προετοιμασία;",
+        ),
+      )
+    )
+      return;
+    const ok = await send("prepare", {
+      id: line.id,
+      qty: codes.length,
+      codes,
+      manual: !line.codes.length,
+    });
+    if (ok) {
+      pick((ids) => ids.filter((id) => id !== line.id));
+      advance();
+    }
+  }
+  const countTotal = count
+    ? Object.values(count.values).reduce((a, b) => a + b, 0)
+    : 0;
+  const changes = count
+    ? active.filter((i) => i.shelf !== count.values[i.id])
+    : [];
+  const lastItem = active.find((i) => i.id === last);
+  const refresh = (
+    <button
+      className="ps-secondary"
+      disabled={busy}
+      onClick={() => send("sync")}
+    >
+      {t("Refresh", "Ανανέωση")}
+    </button>
   );
   return (
-    <main className="rs">
-      <div className="rs-bar">
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (count || current)
-              draft.current = {
-                data,
-                count,
-                current,
-                codes,
-                tab,
-                group,
-                q,
-                error,
-              };
-            close();
-          }}
-        >
-          ← {back}
-        </button>
-        <h1>{title}</h1>
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (discard()) send("sync");
-          }}
-        >
-          {t("Refresh", "Ανανέωση")}
-        </button>
+    <section ref={panel} className="ps-panel store-stock" aria-busy={busy}>
+      <div className="store-head">
+        {tab !== "home" && (
+          <button className="ps-secondary" disabled={busy} onClick={back}>
+            ← {t("Back", "Πίσω")}
+          </button>
+        )}
+        <h2>{labels[tab] || t("Store stock", "Απόθεμα καταστήματος")}</h2>
+        {busy ? (
+          <span role="status">{t("Updating…", "Ενημέρωση…")}</span>
+        ) : (
+          !line &&
+          !counting && (
+            <>
+              {data?.synced && (
+                <small>
+                  Shopify POS ·{" "}
+                  {new Date(data.synced).toLocaleTimeString("en-GB", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZone: "Europe/Athens",
+                  })}
+                </small>
+              )}
+              {refresh}
+            </>
+          )
+        )}
       </div>
-      {busy && <p role="status">{t("Updating…", "Ενημέρωση…")}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <div role="alert" className="ps-feedback ps-error">
+          {error} {(line || counting) && refresh}
+        </div>
+      )}
+      {notice && (
+        <p role="status" className="ps-feedback ps-info">
+          {notice}
+        </p>
+      )}
       {data && (
         <fieldset disabled={busy}>
-          {!data.since && !count && (
-            <section>
-              <h2>
-                {t("Initial store count", "Αρχική απογραφή καταστήματος")}
-              </h2>
-              <p>
-                {t(
-                  "Check every shelf before confirming. Exclude testers.",
-                  "Ελέγξτε όλα τα ράφια πριν την επιβεβαίωση. Χωρίς τα tester.",
-                )}
-              </p>
-            </section>
-          )}
-          {line ? (
-            <section className="rs-job">
-              {unit(line)}
-              <h2>
-                {codes.length} / {line.prepare}
-              </h2>
-              {line.codes.length ? (
-                scanner
-              ) : (
-                <button
-                  disabled={codes.length >= line.prepare}
-                  onClick={() => setCodes((c) => [...c, null])}
-                >
-                  {t(
-                    "No barcode · Check and add one unit",
-                    "Χωρίς barcode · Έλεγχος και προσθήκη ενός τεμαχίου",
-                  )}
-                </button>
-              )}
-              <div className="packing-station">
-                <ProductPackagingGuide line={line} scannerRef={input} />
-              </div>
-              <button
-                disabled={!codes.length || !!error}
-                onClick={() =>
-                  send("prepare", {
-                    id: line.id,
-                    qty: codes.length,
-                    codes,
-                    manual: !line.codes.length,
-                  })
-                }
-              >
-                {t("Confirm packaging", "Επιβεβαίωση συσκευασίας")} ·{" "}
-                {codes.length}
-              </button>
-              <button
-                onClick={() => {
-                  if (discard()) {
-                    setCurrent("");
-                    setCodes([]);
-                    setError("");
-                  }
-                }}
-              >
-                {t("Back / skip", "Πίσω / Παράλειψη")}
-              </button>
-            </section>
-          ) : (
+          {tab === "home" ? (
             <>
-              {!count && (
-                <div className="rs-tools">
-                  <button
-                    disabled={!active.length}
-                    onClick={() => start("quick")}
-                  >
-                    {t("Quick count", "Γρήγορη απογραφή")}
-                  </button>
-                  <button
-                    disabled={!active.length}
-                    onClick={() => start("full")}
-                  >
-                    {t("Full barcode count", "Απογραφή με barcode")}
-                  </button>
-                  <small>
-                    {t("Updated", "Ενημέρωση")} ·{" "}
-                    {new Date(data.synced).toLocaleTimeString()}
-                  </small>
-                </div>
-              )}
-              {count && (
-                <section>
-                  <h2>
-                    {t("Stock count", "Απογραφή καταστήματος")} ·{" "}
-                    {Object.values(count.values).reduce((a, b) => a + b, 0)}
-                  </h2>
-                  {count.mode === "full" && scanner}
-                  {count.last && (
-                    <p>
-                      {active.find((i) => i.id === count.last)?.title}{" "}
-                      {active.find((i) => i.id === count.last)?.variantTitle} ×{" "}
-                      {count.values[count.last]}
-                    </p>
+              {!data.since && (
+                <p>
+                  {t(
+                    "Start with a stock count, excluding testers.",
+                    "Ξεκινήστε με απογραφή χωρίς τα tester.",
                   )}
+                </p>
+              )}
+              <div className="store-menu">
+                {Object.entries(labels).map(([key, title]) => (
                   <button
-                    disabled={!!error}
+                    key={key}
+                    className={
+                      key === "prepare" ? "store-primary" : "ps-secondary"
+                    }
+                    onClick={() => {
+                      setNotice("");
+                      go(key);
+                    }}
+                  >
+                    <span>{title}</span>
+                    <b>
+                      {["count", "settings"].includes(key) ? "→" : sum(key)}
+                    </b>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : route === "batch" ? (
+            line ? (
+              <div className="store-job" key={line.id}>
+                <small>
+                  {t("Remaining products", "Προϊόντα που απομένουν")} ·{" "}
+                  {jobs.length}
+                </small>
+                {unit(line)}
+                <h2>
+                  {codes.length} / {line.prepare} {t("packed", "συσκευασμένα")}
+                </h2>
+                {line.codes.length ? (
+                  scanner
+                ) : (
+                  <button
+                    disabled={codes.length >= line.prepare}
+                    onClick={() => setCodes((c) => [...c, null])}
+                  >
+                    {t(
+                      "No barcode · Check and add one",
+                      "Χωρίς barcode · Έλεγχος και προσθήκη ενός",
+                    )}
+                  </button>
+                )}
+                <ProductPackagingGuide
+                  key={line.id}
+                  line={line}
+                  scannerRef={input}
+                />
+                <button
+                  className="store-primary"
+                  disabled={!codes.length || !!error}
+                  onClick={done}
+                >
+                  {t("Confirm packaging", "Επιβεβαίωση συσκευασίας")} ·{" "}
+                  {codes.length}
+                </button>
+                <div className="store-controls">
+                  <button
+                    className="ps-secondary"
+                    disabled={!codes.length}
+                    onClick={() => {
+                      setCodes([]);
+                      setError("");
+                      input.current?.focus();
+                    }}
+                  >
+                    {t("Reset scans", "Επανάληψη σάρωσης")}
+                  </button>
+                  <button
+                    className="ps-secondary"
                     onClick={() => {
                       if (
-                        window.confirm(
+                        !codes.length ||
+                        confirm(
                           t(
-                            "Replace all shelf counts, including hidden rows? Pause POS sales while counting.",
-                            "Αντικατάσταση όλων των μετρήσεων, ακόμη και των κρυφών; Σταματήστε τις πωλήσεις κατά την απογραφή.",
+                            "Skip and discard these scans?",
+                            "Παράλειψη και διαγραφή σαρώσεων;",
                           ),
                         )
                       )
-                        send("count", { counts: count.values });
+                        advance();
                     }}
                   >
-                    {t("Confirm all counts", "Επιβεβαίωση απογραφής")}
+                    {t("Skip", "Παράλειψη")} →
                   </button>
-                  <button
-                    onClick={() => {
-                      if (discard()) {
-                        setCount(null);
-                        setError("");
-                      }
-                    }}
-                  >
-                    {t("Cancel", "Ακύρωση")}
-                  </button>
-                </section>
-              )}
-              {data.since && !count && (
-                <div className="rs-grid">
-                  {Object.entries(labels).map(([key, label]) => (
-                    <button
-                      key={key}
-                      aria-pressed={tab === key}
-                      onClick={() => {
-                        setTab(key);
-                        setQ("");
-                        setGroup("");
-                      }}
-                    >
-                      {label}
-                      <strong>{sum(key)}</strong>
-                    </button>
-                  ))}
                 </div>
+              </div>
+            ) : (
+              <button onClick={back}>
+                {t("Return to list", "Πίσω στη λίστα")}
+              </button>
+            )
+          ) : tab === "count" && (!count || changed) ? (
+            <>
+              <p>
+                {t(
+                  "Scan or use + and − in the same count. Exclude testers. Saved quantities stay unchanged until you confirm.",
+                  "Σαρώστε ή χρησιμοποιήστε + και − στην ίδια απογραφή. Εξαιρέστε τα tester. Οι ποσότητες αλλάζουν μόνο μετά την επιβεβαίωση.",
+                )}
+              </p>
+              {draft && draft.snapshot !== snapshot && (
+                <p role="alert">
+                  {t(
+                    "Stock changed since your draft. Start again.",
+                    "Το απόθεμα άλλαξε μετά την πρόχειρη απογραφή. Ξεκινήστε ξανά.",
+                  )}
+                </p>
               )}
-              {(data.since || count) && (
+              {draft?.snapshot === snapshot && (
+                <button onClick={() => setCount(draft)}>
+                  {t("Resume draft", "Συνέχεια απογραφής")}
+                </button>
+              )}
+              <button
+                className="store-primary"
+                disabled={!active.length}
+                onClick={() => beginCount(false)}
+              >
+                {t("Start count from zero", "Έναρξη απογραφής από το μηδέν")}
+              </button>
+              {data.since && (
+                <button
+                  className="ps-secondary"
+                  disabled={!active.length}
+                  onClick={() => beginCount(true)}
+                >
+                  {t(
+                    "Load shelf quantities for corrections · scans add one",
+                    "Φόρτωση ποσοτήτων για διόρθωση · κάθε σάρωση προσθέτει ένα",
+                  )}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {tab === "settings" && (
                 <>
-                  <div className="rs-tools">
-                    <input
-                      type="search"
-                      placeholder={t("Search", "Αναζήτηση")}
-                      value={q}
-                      onChange={(e) => setQ(e.target.value)}
-                    />
-                    <select
-                      value={group}
-                      onChange={(e) => setGroup(e.target.value)}
-                    >
-                      <option value="">{t("All", "Όλα")}</option>
-                      {Object.keys(data.groups).map((k) => (
-                        <option key={k} value={k}>
-                          {k === "Other" ? t("Other", "Άλλα") : k}
-                        </option>
-                      ))}
-                    </select>
-                    {!count && tab === "ready" && sum("ready") > 0 && (
+                  <h3>{t("Shelf targets by group", "Στόχοι ανά ομάδα")}</h3>
+                  <p>
+                    {t(
+                      "Zero excludes a product. Individual targets override the group. Shopify inventory is unchanged.",
+                      "Το μηδέν εξαιρεί το προϊόν. Ο ατομικός στόχος υπερισχύει της ομάδας. Το απόθεμα Shopify δεν αλλάζει.",
+                    )}
+                  </p>
+                  <div className="store-groups">
+                    {Object.entries(data.groups).map(([id, value]) => (
+                      <Target
+                        key={id}
+                        label={groupName(id)}
+                        value={value}
+                        t={t}
+                        save={(qty) => send("group", { id, qty })}
+                      />
+                    ))}
+                  </div>
+                  <h3>{t("Individual products", "Ανά προϊόν")}</h3>
+                </>
+              )}
+              {counting && (
+                <div className="store-count" data-review={review}>
+                  <strong>
+                    {t("Counted units", "Καταμετρημένα τεμάχια")} · {countTotal}
+                  </strong>
+                  {!review ? (
+                    <>
+                      {scanner}
+                      {lastItem && (
+                        <strong>
+                          {name(lastItem)} × {count.values[last]}
+                        </strong>
+                      )}
+                      <div className="store-controls">
+                        <button
+                          className="ps-secondary"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                t(
+                                  "Discard draft only?",
+                                  "Διαγραφή πρόχειρης απογραφής;",
+                                ),
+                              )
+                            ) {
+                              updateCount(null);
+                              setLast("");
+                            }
+                          }}
+                        >
+                          {t("Discard draft", "Διαγραφή πρόχειρου")}
+                        </button>
+                        <button
+                          className="store-primary"
+                          onClick={() => {
+                            setReview(true);
+                            panel.current.scrollIntoView();
+                          }}
+                        >
+                          {t("Review count", "Έλεγχος απογραφής")}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        {changes.length} {t("changes", "αλλαγές")} ·{" "}
+                        {changes.filter((i) => !count.values[i.id]).length}{" "}
+                        {t(
+                          "will be set to zero. This replaces the full shelf count.",
+                          "θα μηδενιστούν. Θα αντικατασταθεί ολόκληρη η απογραφή.",
+                        )}
+                      </p>
                       <button
+                        className="store-primary"
                         onClick={() => {
                           if (
-                            window.confirm(
+                            confirm(
                               t(
-                                "Confirm ALL prepared units are on the shelves?",
-                                "Τοποθετήθηκαν ΟΛΑ τα έτοιμα τεμάχια στα ράφια;",
+                                "Replace all shelf quantities, including unscanned products at zero?",
+                                "Αντικατάσταση όλων των ποσοτήτων; Τα προϊόντα που δεν μετρήθηκαν θα μηδενιστούν.",
                               ),
                             )
                           )
-                            send("transferAll");
+                            send("count", { counts: count.values });
                         }}
                       >
-                        {t("Restock all", "Τοποθέτηση όλων στο κατάστημα")} ·{" "}
-                        {sum("ready")}
+                        {t("Confirm full count", "Επιβεβαίωση απογραφής")}
                       </button>
-                    )}
-                  </div>
-                  {!filtered.length && (
-                    <p>{t("No products here", "Δεν υπάρχουν προϊόντα εδώ")}</p>
+                    </>
                   )}
-                  {filtered.map((i) => (
-                    <article key={i.id} className="rs-row">
+                </div>
+              )}
+              {!review && (
+                <div className="store-filters">
+                  <input
+                    type="search"
+                    placeholder={t("Search products", "Αναζήτηση προϊόντων")}
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                  />
+                  <select
+                    aria-label={t("Group", "Ομάδα")}
+                    value={group}
+                    onChange={(e) => setGroup(e.target.value)}
+                  >
+                    <option value="">
+                      {t("All groups", "Όλες οι ομάδες")}
+                    </option>
+                    {Object.keys(data.groups).map((k) => (
+                      <option key={k} value={k}>
+                        {groupName(k)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {tab === "prepare" && (
+                <div className="store-controls store-pick">
+                  <button
+                    className="ps-secondary"
+                    disabled={!filtered.length}
+                    onClick={() =>
+                      pick(
+                        all
+                          ? picked.filter(
+                              (id) => !filtered.some((i) => i.id === id),
+                            )
+                          : [
+                              ...new Set([
+                                ...picked,
+                                ...filtered.map((i) => i.id),
+                              ]),
+                            ],
+                      )
+                    }
+                  >
+                    {all
+                      ? t("Deselect shown", "Αποεπιλογή ορατών")
+                      : t("Select all shown", "Επιλογή όλων στη λίστα")}
+                  </button>
+                  <button
+                    className="store-primary"
+                    disabled={!selected.length}
+                    onClick={() => start(selected.map((i) => i.id))}
+                  >
+                    {t("Start preparation", "Έναρξη προετοιμασίας")} ·{" "}
+                    {selected.length} →
+                  </button>
+                </div>
+              )}
+              {tab === "ready" && sum("ready") > 0 && (
+                <button
+                  className="store-primary"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        t(
+                          "All ready units transferred, including hidden rows?",
+                          "Μεταφέρθηκαν όλα τα έτοιμα τεμάχια, ακόμη και όσα δεν φαίνονται;",
+                        ),
+                      )
+                    )
+                      send("transferAll");
+                  }}
+                >
+                  {t("Restock all", "Τοποθέτηση όλων")} · {sum("ready")}
+                </button>
+              )}
+              {!(review ? changes : filtered).length && (
+                <p>
+                  {review
+                    ? t("No changes", "Καμία αλλαγή")
+                    : t(
+                        "No products in this list",
+                        "Δεν υπάρχουν προϊόντα στη λίστα",
+                      )}
+                </p>
+              )}
+              {(review ? changes : filtered).map((i) => (
+                <article
+                  className="store-row"
+                  key={i.id}
+                  data-picked={tab === "prepare" && picked.includes(i.id)}
+                >
+                  {tab === "prepare" ? (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(i.id)}
+                        onChange={(e) =>
+                          pick(
+                            e.target.checked
+                              ? [...picked, i.id]
+                              : picked.filter((id) => id !== i.id),
+                          )
+                        }
+                      />
                       {unit(i)}
-                      {count ? (
-                        <div className="rs-inline">
+                    </label>
+                  ) : (
+                    unit(i)
+                  )}
+                  <div className="store-controls">
+                    {tab === "settings" ? (
+                      <Target
+                        t={t}
+                        label={t("Target", "Στόχος")}
+                        value={i.target}
+                        save={(qty) => send("target", { id: i.id, qty })}
+                        reset={
+                          i.override != null
+                            ? () => send("target", { id: i.id, qty: null })
+                            : null
+                        }
+                      />
+                    ) : counting ? (
+                      review ? (
+                        <strong>
+                          {i.shelf} → {count.values[i.id]}
+                        </strong>
+                      ) : (
+                        <>
                           <button
+                            className="ps-secondary"
+                            aria-label={"− " + name(i)}
+                            disabled={!count.values[i.id]}
                             onClick={() => adjust(i.id, count.values[i.id] - 1)}
                           >
                             −
                           </button>
-                          <b>{count.values[i.id]}</b>
+                          <strong>{count.values[i.id]}</strong>
                           <button
+                            aria-label={"+ " + name(i)}
                             onClick={() => adjust(i.id, count.values[i.id] + 1)}
                           >
                             +
                           </button>
-                        </div>
-                      ) : (
-                        <div className="rs-inline">
-                          <b>× {i[tab]}</b>
-                          {tab === "prepare" && (
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <strong>× {i[tab]}</strong>
+                        {tab === "prepare" && (
+                          <button onClick={() => start([i.id])}>
+                            {t("Prepare", "Προετοιμασία")}
+                          </button>
+                        )}
+                        {tab === "ready" && (
+                          <>
                             <button
-                              onClick={() => {
-                                setCurrent(i.id);
-                                setError("");
-                              }}
+                              onClick={() =>
+                                send("transfer", { id: i.id, qty: i.ready })
+                              }
                             >
-                              {t("Prepare", "Προετοιμασία")}
+                              {t("Restock", "Τοποθέτηση")}
                             </button>
-                          )}
-                          {tab === "ready" && (
-                            <>
-                              <button
-                                onClick={() =>
-                                  send("transfer", { id: i.id, qty: i.ready })
-                                }
-                              >
-                                {t("Restock", "Τοποθέτηση")}
-                              </button>
-                              <button
-                                onClick={() => {
-                                  if (
-                                    confirm(
-                                      t(
-                                        "Undo packaging?",
-                                        "Αναίρεση συσκευασίας;",
-                                      ),
-                                    )
-                                  )
-                                    send("unpack", { id: i.id, qty: 1 });
-                                }}
-                              >
-                                −1
-                              </button>
-                            </>
-                          )}
-                          {tab === "shelf" && i.shelf > 0 && (
                             <button
+                              className="ps-secondary"
                               onClick={() => {
                                 if (
                                   confirm(
                                     t(
-                                      "Remove one unit from this shelf for an online order?",
-                                      "Αφαίρεση ενός τεμαχίου για ηλεκτρονική παραγγελία;",
+                                      "Undo packaging of one unit?",
+                                      "Αναίρεση συσκευασίας ενός τεμαχίου;",
                                     ),
                                   )
                                 )
-                                  send("take", { id: i.id, qty: 1 });
+                                  send("unpack", { id: i.id, qty: 1 });
                               }}
                             >
-                              {t("Take one", "Αφαίρεση ενός")}
+                              −1
                             </button>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </>
-              )}
+                          </>
+                        )}
+                        {tab === "shelf" && i.shelf > 0 && (
+                          <button
+                            className="ps-secondary"
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  t(
+                                    "Take one unit for an online order?",
+                                    "Αφαίρεση ενός τεμαχίου για ηλεκτρονική παραγγελία;",
+                                  ),
+                                )
+                              )
+                                send("take", { id: i.id, qty: 1 });
+                            }}
+                          >
+                            {t("Take one", "Αφαίρεση ενός")}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))}
             </>
           )}
         </fieldset>
       )}
-    </main>
+    </section>
   );
 }
