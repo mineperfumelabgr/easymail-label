@@ -158,7 +158,6 @@ export default function RetailStock({ employee, manager }) {
     : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
-  const originalBatch = useRef([]);
   const jobs = batch
     .map((id) => items.find((i) => i.id === id && i.prepare))
     .filter(Boolean);
@@ -311,12 +310,11 @@ export default function RetailStock({ employee, manager }) {
     panel.current?.scrollIntoView({ block: "start" });
   }, [route]);
   useEffect(() => {
-    if (line) {
-      const ids = originalBatch.current;
-      announceProduct(lang, ids.indexOf(line.id) + 1, line, ids.length);
+    if (line && codes.length < line.prepare) {
+      announceProduct(lang, codes.length + 1, line, line.prepare);
       return () => stopScanVoice();
     }
-  }, [line?.id, lang]);
+  }, [line?.id, line?.prepare, codes.length, lang]);
   useEffect(() => {
     if (busy || review || !input.current) return;
     const field = input.current;
@@ -415,7 +413,6 @@ export default function RetailStock({ employee, manager }) {
     );
   }
   function start(ids) {
-    originalBatch.current = ids;
     setBatch(ids);
     go("batch");
   }

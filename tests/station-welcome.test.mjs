@@ -83,12 +83,19 @@ test('unrecorded fragrance uses tablet immediately and reuses the known size',()
  calls[0].onend();assert.equal(calls[1].text,'New perfume');calls[1].onend();
  assert.equal(url,'size');
 });
-test('retail announces ordinals only for a multi-product batch',()=>{
- const line={title:'Vesevo',variantTitle:'50 ml'};
- for(const [position,total,expected] of [[1,1,'Vesèvo'],[1,2,'first product'],[2,2,'second product']]){
+test('retail counts pieces within a variant, independent of batch position',()=>{
+ const source=readFileSync('app/components/RetailSwitch.jsx','utf8');
+ const call=source.indexOf('announceProduct(');
+ const effect=source.slice(source.lastIndexOf('useEffect(() => {',call),source.indexOf('  useEffect(',call));
+ for(const [id,prepare,scanned,expected] of [
+   ['a',1,0,'Vesèvo'],['b',1,0,'Vesèvo'],['c',2,0,'first product'],
+   ['c',2,1,'second product'],['c',2,2,undefined],['d',1,0,'Vesèvo']
+ ]){
    const {context,calls}=tablet();
-   context.announceProduct('en',position,line,total);
-   assert.equal(calls[0].text,expected);
+   Object.assign(context,{lang:'en',line:{id,prepare,title:'Vesevo',variantTitle:'50 ml'},
+     codes:Array(scanned),batch:['a','b','c','d'],useEffect:fn=>fn()});
+   runInNewContext(effect,context);
+   assert.equal(calls[0]?.text,expected);
  }
 });
 test('online and retail name the body variant before the localized size',()=>{
