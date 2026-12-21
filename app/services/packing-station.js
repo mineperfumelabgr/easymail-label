@@ -3,11 +3,16 @@ export function scanCode(value) {
   return String(value ?? "").trim();
 }
 
+// Reopening an order can leave remainingQuantity on the old CLOSED group.
+export function currentGroups(groups){
+  return groups.nodes.filter(g=>!["CANCELLED","CLOSED"].includes(g.status));
+}
+
 export function remainingLines(order,{pickup=false}={}) {
   if (!order || order.cancelledAt || order.sourceName === "pos") throw new Error("Order is not eligible.");
   const groups = order.fulfillmentOrders;
   if (groups.pageInfo.hasNextPage) throw new Error("Too many fulfillment groups. Use Daily Labels.");
-  const active = groups.nodes.filter(g => g.lineItems.nodes.some(i => i.remainingQuantity > 0) || g.lineItems.pageInfo.hasNextPage);
+  const active = currentGroups(groups).filter(g => g.lineItems.nodes.some(i => i.remainingQuantity > 0) || g.lineItems.pageInfo.hasNextPage);
   if (!active.length || active.some(g => !["OPEN","IN_PROGRESS"].includes(g.status) || (pickup ? g.deliveryMethod?.methodType !== "PICK_UP" : g.deliveryMethod?.methodType === "PICK_UP") || g.lineItems.pageInfo.hasNextPage))
     throw new Error("Review fulfillment status and delivery method in Daily Labels.");
   if (new Set(active.map(g => g.assignedLocation?.location?.id)).size !== 1) throw new Error("Multiple fulfillment locations. Use Daily Labels.");
@@ -124,7 +129,7 @@ export const PICKUP="Pickup";
 export function packingDelivery(order){
   const groups=order?.fulfillmentOrders;
   if(!groups||groups.pageInfo?.hasNextPage)return null;
-  const active=groups.nodes.filter(g=>!["CANCELLED","CLOSED"].includes(g.status)&&(!g.lineItems||g.lineItems.pageInfo?.hasNextPage||g.lineItems.nodes.some(i=>i.remainingQuantity>0)));
+  const active=currentGroups(groups).filter(g=>(!g.lineItems||g.lineItems.pageInfo?.hasNextPage||g.lineItems.nodes.some(i=>i.remainingQuantity>0)));
   if(!active.length)return null;
   const pickup=active.filter(g=>g.deliveryMethod?.methodType==="PICK_UP");
   if(pickup.length)return pickup.length===active.length?PICKUP:null;
@@ -134,7 +139,7 @@ export function readyPickupGroups(order){
   if(order?.displayFulfillmentStatus==="READY_FOR_PICKUP")throw new Error("Order is already ready for pickup.");
   if(!["UNFULFILLED","OPEN","IN_PROGRESS"].includes(order?.displayFulfillmentStatus)||packingDelivery(order)!==PICKUP)throw new Error("Review mixed, partial or already prepared pickup orders in Shopify.");
   remainingLines(order,{pickup:true});
-  const groups=order.fulfillmentOrders.nodes.filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0));
+  const groups=currentGroups(order.fulfillmentOrders).filter(g=>g.lineItems.nodes.some(i=>i.remainingQuantity>0));
   if(groups.some(g=>g.status!=="OPEN"||!g.id||g.lineItems.nodes.some(i=>i.totalQuantity!=null&&i.remainingQuantity!==i.totalQuantity)))throw new Error("Pickup is already in progress or partially prepared. Review in Shopify.");
   return groups.map(g=>({fulfillmentOrderId:g.id}));
 }
