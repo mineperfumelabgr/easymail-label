@@ -604,13 +604,16 @@ export default function PackingStation({standalone=false}){
     </div></main>;
   }
   return <main className={"packing-station "+(standalone?"ps-standalone":"")}>
-    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Daily Labels")}</Link>}</header>
+    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form id="ps-lock-session" method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Daily Labels")}</Link>}</header>
     {standalone&&<OperationsNav view="packing" activeBatch={own.length>0}/>}
     <Steps stage={pending?2:own.length?1:0} pickup={selected?.pickup}/>
     <div className="ps-operator"><div className="ps-operator-icon"><PsIcon name="user" size={23}/></div>
       {standalone?<div className="ps-operator-field"><p className="ps-eyebrow">{tr("SIGNED IN")}</p><strong>{employee?.name}</strong></div>:<label className="ps-field ps-operator-field">{tr("Packing operator")}<select value={operator} disabled={busy} onChange={e=>{setOperator(e.target.value);navigate(href({employee:e.target.value,after:null}));}}><option value="">{tr("Select employee")}</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>}
       {own.length>0&&<strong className="ps-chip ps-chip-blue">{own.length}{tr(" assigned")}</strong>}
-      {!own.length&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>navigate(href())}><PsIcon name="refresh" size={18}/>{tr(" Refresh")}</button>}
+      <div className="ps-user-actions">
+        {!own.length&&<button type="button" className="ps-secondary" disabled={busy} onClick={()=>navigate(href())}><PsIcon name="refresh" size={18}/>{tr(" Refresh")}</button>}
+        {standalone&&<button type="submit" form="ps-lock-session" disabled={busy||printing}>{language==="el"?"Αλλαγή χρήστη":"Switch user"}</button>}
+      </div>
     </div>
     {result?.cancelled&&<p className="ps-feedback ps-info" role="status">{result.orderName} · {tr(result.voided?"Rework and voucher cancelled":"Rework removed")} · {result.voucher} {result.warning} {result.review&&tr("Check cancellation in Daily Labels. Do not use this label.")}</p>}
     {fetcher.data?.released&&!own.length&&<p className="ps-feedback ps-success" role="status">{fetcher.data.releasedCount??tr("All remaining")}{tr(" orders returned to the unfulfilled queue.")}</p>}
