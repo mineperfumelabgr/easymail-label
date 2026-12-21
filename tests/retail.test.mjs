@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   initial,
   retailList,
+  compareRetailNames,
   catalog,
   category,
   change,
@@ -264,4 +265,13 @@ test("a missing pair with one available unit splits across prepare and waiting",
   change(state, { op: "transfer", id: "v", qty: 1 }, false, first);
   assert.equal(rows(state)[0].shelf, 1);
   assert.equal(rows(state)[0].waiting, 1);
+});
+test("shelf corrections sort by name and numeric format regardless of shelf quantity", () => {
+  const items = [
+    { title: "Vesevo", shelf: 0 },
+    { title: "AMBRE CAFÈ", variantTitle: "100ml", shelf: 0 },
+    { title: "Ambre Café", variantTitle: "50ml", shelf: 1 },
+    { title: "Ambre Café", variantTitle: "20ml", shelf: 2 },
+  ];
+  assert.deepEqual([...items].sort(compareRetailNames), [...items].reverse());
 });

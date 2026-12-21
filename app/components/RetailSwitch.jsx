@@ -1,4 +1,4 @@
-import { retailList } from "../services/retail";
+import { retailList, compareRetailNames } from "../services/retail";
 import { useState, useEffect, useRef } from "react";
 import { useStationLanguage } from "./Language";
 import { ProductPackagingGuide } from "./ProductPackagingGuide";
@@ -153,7 +153,9 @@ export default function RetailStock({ employee, manager }) {
     : route === "batch"
       ? "prepare"
       : "home";
-  const items = data?.items || [],
+  const items = tab === "count" && count?.correction
+    ? [...(data?.items || [])].sort(compareRetailNames)
+    : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
   const jobs = batch
