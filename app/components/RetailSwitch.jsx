@@ -2,7 +2,11 @@ import { retailList, compareRetailNames } from "../services/retail";
 import { useState, useEffect, useRef } from "react";
 import { useStationLanguage } from "./Language";
 import { ProductPackagingGuide } from "./ProductPackagingGuide";
-import { announceProduct, stopScanVoice } from "../services/station-feedback";
+import {
+  announceProduct,
+  sound,
+  stopScanVoice,
+} from "../services/station-feedback";
 import { useLocation, useNavigate } from "react-router";
 import "../styles/store-panel.css";
 
@@ -153,9 +157,10 @@ export default function RetailStock({ employee, manager }) {
     : route === "batch"
       ? "prepare"
       : "home";
-  const items = tab === "count" && count?.correction
-    ? [...(data?.items || [])].sort(compareRetailNames)
-    : data?.items || [],
+  const items =
+      tab === "count" && count?.correction
+        ? [...(data?.items || [])].sort(compareRetailNames)
+        : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
   const jobs = batch
@@ -303,17 +308,39 @@ export default function RetailStock({ employee, manager }) {
     setReview(false);
     setCodes([]);
     if (data) setError("");
+
     if (route !== "batch" && tab !== "prepare") {
       setQ("");
       setGroup("");
     }
     panel.current?.scrollIntoView({ block: "start" });
   }, [route]);
+  const activeJob = useRef(null);
   useEffect(() => {
+    activeJob.current = line?.id;
+    return () => {
+      activeJob.current = null;
+    };
+  }, [line?.id]);
+  const justSaved = useRef(false);
+  useEffect(() => {
+    const saved = justSaved.current;
+    justSaved.current = false;
     if (line && codes.length < line.prepare) {
-      announceProduct(lang, codes.length + 1, line, line.prepare);
+      if (saved || codes.length) {
+        sound(
+          "item",
+          lang,
+          line.prepare > 1 ? codes.length + 1 : 0,
+          undefined,
+          line,
+        );
+      } else {
+        announceProduct(lang, 1, line, line.prepare);
+      }
       return () => stopScanVoice();
     }
+    if (saved && !line) sound("last", lang);
   }, [line?.id, line?.prepare, codes.length, lang]);
   useEffect(() => {
     if (busy || review || !input.current) return;
@@ -347,11 +374,15 @@ export default function RetailStock({ employee, manager }) {
     input.current.value = "";
     const matches = active.filter((i) => i.codes.includes(code));
     if (matches.length !== 1 || (line && matches[0].id !== line.id)) {
+      if (line) {
+        setNotice("");
+        sound("wrong", lang);
+      }
       setError(t("Wrong or unknown barcode", "Λάθος ή άγνωστο barcode"));
       return;
     }
     setError("");
-    if (line) setCodes((c) => (c.length < line.prepare ? [...c, code] : c));
+    if (line) acceptUnit(code);
     else if (counting) adjust(matches[0].id, count.values[matches[0].id] + 1);
   }
   const scanner = (
@@ -413,6 +444,7 @@ export default function RetailStock({ employee, manager }) {
     );
   }
   function start(ids) {
+    setNotice("");
     setBatch(ids);
     go("batch");
   }
@@ -426,9 +458,32 @@ export default function RetailStock({ employee, manager }) {
       else go("prepare", true);
     } else panel.current?.scrollIntoView({ block: "start" });
   }
-  async function done() {
+  function acceptUnit(code) {
+    if (!line || busy || lock.current || codes.length >= line.prepare) return;
+    const next = [...codes, code];
+    setError("");
+    setCodes(next);
+    if (next.length === line.prepare) return done(next);
+    setNotice("");
+  }
+  function manualUnit() {
     if (
-      codes.length < line.prepare &&
+      confirm(
+        name(line) +
+          "\n" +
+          t(
+            "I checked the product and size. Confirm one unit without scanning?",
+            "Έλεγξα το προϊόν και το μέγεθος. Επιβεβαίωση ενός τεμαχίου χωρίς σάρωση;",
+          ),
+      )
+    ) {
+      if (input.current) input.current.value = "";
+      acceptUnit(null);
+    }
+  }
+  async function done(units) {
+    if (
+      units.length < line.prepare &&
       !confirm(
         t(
           "Save these units and leave the rest to prepare?",
@@ -439,11 +494,22 @@ export default function RetailStock({ employee, manager }) {
       return;
     const ok = await send("prepare", {
       id: line.id,
-      qty: codes.length,
-      codes,
-      manual: !line.codes.length,
+      qty: units.length,
+      codes: units,
+      manual: units.includes(null),
+      manualReason: units.includes(null) ? "missing-or-unreadable" : undefined,
     });
-    if (ok) {
+    if (ok && activeJob.current === line.id) {
+      justSaved.current = true;
+      setNotice(
+        t("Correct", "Σωστό") +
+          " · " +
+          name(line) +
+          " × " +
+          units.length +
+          " · " +
+          labels.ready,
+      );
       pick((ids) => ids.filter((id) => id !== line.id));
       advance();
     }
@@ -551,34 +617,51 @@ export default function RetailStock({ employee, manager }) {
                 </small>
                 {unit(line)}
                 <h2>
+                  {!!codes.length && !error && codes.length < line.prepare && (
+                    <span style={{ color: "#126554" }}>
+                      {t("Correct", "Σωστό")} ·{" "}
+                    </span>
+                  )}
                   {codes.length} / {line.prepare} {t("packed", "συσκευασμένα")}
                 </h2>
-                {line.codes.length ? (
-                  scanner
+                {codes.length < line.prepare ? (
+                  <>
+                    {line.codes.length > 0 && scanner}
+                    <button className="ps-secondary" onClick={manualUnit}>
+                      {t(
+                        "Missing or unreadable barcode · Confirm one",
+                        "Χωρίς barcode ή μη αναγνώσιμο · Επιβεβαίωση ενός",
+                      )}
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    disabled={codes.length >= line.prepare}
-                    onClick={() => setCodes((c) => [...c, null])}
-                  >
-                    {t(
-                      "No barcode · Check and add one",
-                      "Χωρίς barcode · Έλεγχος και προσθήκη ενός",
-                    )}
-                  </button>
+                  <strong role="status">
+                    {busy
+                      ? t("Saving…", "Αποθήκευση…")
+                      : t(
+                          "Check stock before continuing",
+                          "Ελέγξτε το απόθεμα πριν συνεχίσετε",
+                        )}
+                  </strong>
                 )}
                 <ProductPackagingGuide
                   key={line.id}
                   line={line}
                   scannerRef={input}
                 />
-                <button
-                  className="store-primary"
-                  disabled={!codes.length || !!error}
-                  onClick={done}
-                >
-                  {t("Confirm packaging", "Επιβεβαίωση συσκευασίας")} ·{" "}
-                  {codes.length}
-                </button>
+                {codes.length > 0 && codes.length < line.prepare && (
+                  <button
+                    className="ps-secondary"
+                    disabled={!!error}
+                    onClick={() => done(codes)}
+                  >
+                    {t(
+                      "Save partial quantity",
+                      "Αποθήκευση μέρους της ποσότητας",
+                    )}{" "}
+                    · {codes.length}
+                  </button>
+                )}
                 <div className="store-controls">
                   <button
                     className="ps-secondary"

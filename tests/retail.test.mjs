@@ -275,3 +275,27 @@ test("shelf corrections sort by name and numeric format regardless of shelf quan
   ];
   assert.deepEqual([...items].sort(compareRetailNames), [...items].reverse());
 });
+test("mixed retail confirmation validates scans and records only manual units", () => {
+  const state = prep(0);
+  const input = {
+    op: "prepare",
+    id: "v",
+    qty: 2,
+    codes: ["abc", null],
+    manual: true,
+    manualReason: "missing-or-unreadable",
+  };
+  assert.throws(
+    () => change(state, { ...input, codes: ["bad", null] }, false),
+    /barcode/,
+  );
+  assert.throws(
+    () => change(state, { ...input, manual: false }, false),
+    /barcode/,
+  );
+  const result = change(state, input, false);
+  assert.equal(result.manualQty, 1);
+  assert.equal(result.ready, 2);
+  assert.equal(state.items.v.shelf, 0);
+  assert.throws(() => change(state, input, false), /stock/);
+});

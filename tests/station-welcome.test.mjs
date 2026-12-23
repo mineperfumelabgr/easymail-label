@@ -89,11 +89,11 @@ test('retail counts pieces within a variant, independent of batch position',()=>
  const effect=source.slice(source.lastIndexOf('useEffect(() => {',call),source.indexOf('  useEffect(',call));
  for(const [id,prepare,scanned,expected] of [
    ['a',1,0,'Vesèvo'],['b',1,0,'Vesèvo'],['c',2,0,'first product'],
-   ['c',2,1,'second product'],['c',2,2,undefined],['d',1,0,'Vesèvo']
+   ['c',2,1,'Correct. second product'],['c',2,2,undefined],['d',1,0,'Vesèvo']
  ]){
    const {context,calls}=tablet();
    Object.assign(context,{lang:'en',line:{id,prepare,title:'Vesevo',variantTitle:'50 ml'},
-     codes:Array(scanned),batch:['a','b','c','d'],useEffect:fn=>fn()});
+     justSaved:{current:false},codes:Array(scanned),batch:['a','b','c','d'],useEffect:fn=>fn()});
    runInNewContext(effect,context);
    assert.equal(calls[0]?.text,expected);
  }
@@ -114,4 +114,23 @@ test('online and retail name the body variant before the localized size',()=>{
   greek.context.announceProduct('el',1,line,1);
   assert.deepEqual(played,greek.context.clips);
  }
+});
+test('retail auto-saves only at target, ignores extra scans, advances only on success',async()=>{
+ const source=readFileSync('app/components/RetailSwitch.jsx','utf8');
+ const logic=source.slice(source.indexOf('  function acceptUnit('),source.indexOf('  const countTotal'));
+ for(const success of [true,false]){
+  const sent=[];
+  const ctx={line:{id:'v',prepare:2},codes:[],busy:false,lock:{current:false},justSaved:{current:false},activeJob:{current:'v'},setNotice(){},setError(){},pick(){},name:()=>'',labels:{},t:x=>x,setCodes(c){ctx.codes=c},advance(){ctx.advanced=true},send:async(op,payload)=>{sent.push(payload);return success}};
+  runInNewContext(logic,ctx);
+  ctx.acceptUnit('abc');assert.equal(sent.length,0);
+  const saving=ctx.acceptUnit(null);ctx.acceptUnit('abc');await saving;
+  assert.equal(sent.length,1);assert.equal(sent[0].qty,2);assert.equal(sent[0].manual,true);
+  assert.equal(!!ctx.advanced,success);
+ }
+});
+test('retail confirms and speaks a new single variant without an ordinal',()=>{
+ const {context,calls}=tablet();
+ context.sound('item','el',0,undefined,{title:'Corium',variantTitle:'20 ml'});
+ for(const u of calls)u.onend();
+ assert.deepEqual(calls.map(x=>x.text),['Σωστό','Corium','20 μιλιλίτρα']);
 });
