@@ -163,8 +163,18 @@ export default function RetailStock({ employee, manager }) {
         : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
+  const available = items.filter((i) => i.prepare && !i.reservation);
+  const mine = items.filter(
+    (i) => i.prepare && i.reservation?.owner === employee,
+  );
+  const others = items.filter(
+    (i) => i.prepare && i.reservation && i.reservation.owner !== employee,
+  );
+  const pieces = (list) => list.reduce((n, i) => n + i.prepare, 0);
   const jobs = batch
-    .map((id) => items.find((i) => i.id === id && i.prepare))
+    .map(({ id, token }) =>
+      mine.find((i) => i.id === id && i.reservation.token === token),
+    )
     .filter(Boolean);
   const line = route === "batch" ? jobs[0] : null;
   const counting = tab === "count" && count;
@@ -226,6 +236,10 @@ export default function RetailStock({ employee, manager }) {
     else go(parent, true);
   }
   const errors = {
+    reserved: t(
+      "Assignment changed. Check the updated list before continuing.",
+      "Η ανάθεση άλλαξε. Ελέγξτε την ενημερωμένη λίστα πριν συνεχίσετε.",
+    ),
     stale: t(
       "Stock changed. Refresh and check quantities.",
       "Το απόθεμα άλλαξε. Κάντε ανανέωση και ελέγξτε τις ποσότητες.",
@@ -266,8 +280,20 @@ export default function RetailStock({ employee, manager }) {
         setNotice(t("Stock count saved", "Η απογραφή αποθηκεύτηκε"));
         backToList();
       }
-      return true;
+      return result;
     } catch (e) {
+      if (["reserved", "stock", "stale"].includes(e.message)) {
+        try {
+          const latest = await request(employee, { op: "read" });
+          if (latest.enabled) {
+            setData(latest);
+            if (line) {
+              setBatch([]);
+              setCodes([]);
+            }
+          }
+        } catch {}
+      }
       panel.current?.scrollIntoView({ block: "start" });
       setError(
         errors[e.message] ||
@@ -289,6 +315,63 @@ export default function RetailStock({ employee, manager }) {
   useEffect(() => {
     send("sync");
   }, []);
+  useEffect(() => {
+    if (!data || busy || !["home", "prepare", "ready"].includes(tab)) return;
+    let cancelled = false,
+      running = false;
+    async function check() {
+      if (document.hidden || running || lock.current) return;
+      running = true;
+      try {
+        const badge = await request(employee);
+        if (
+          cancelled ||
+          lock.current ||
+          !badge.enabled ||
+          badge.revision <= data.revision
+        )
+          return;
+        const update = await request(employee, { op: "read" });
+        if (
+          cancelled ||
+          lock.current ||
+          !update.enabled ||
+          update.revision <= data.revision
+        )
+          return;
+        if (line) {
+          const current = update.items.find((i) => i.id === line.id);
+          if (
+            current?.reservation?.token !== line.reservation.token ||
+            current.prepare !== line.prepare
+          ) {
+            setBatch([]);
+            setCodes([]);
+            setNotice("");
+            setError(errors.reserved);
+          }
+        }
+        setData(update);
+        pick((ids) =>
+          ids.filter((id) =>
+            update.items.some(
+              (i) => i.id === id && i.prepare && !i.reservation,
+            ),
+          ),
+        );
+      } catch {
+      } finally {
+        running = false;
+      }
+    }
+    const timer = setInterval(check, 6000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [data, busy, tab, line?.id, employee]);
   useEffect(() => {
     if (
       !data ||
@@ -415,14 +498,19 @@ export default function RetailStock({ employee, manager }) {
       </div>
     </div>
   );
-  const filtered = retailList(items, tab, group, q);
+  const filtered = retailList(
+    tab === "prepare" ? available : items,
+    tab,
+    group,
+    q,
+  );
   const groups = ["20 ml", "50 ml", "100 ml", "Sample Set", "Body"];
   if (
     group === "Other" ||
     (tab !== "settings" && retailList(items, tab, "Other").length)
   )
     groups.push("Other");
-  const selected = items.filter((i) => i.prepare && picked.includes(i.id));
+  const selected = available.filter((i) => picked.includes(i.id));
   const all =
     filtered.length > 0 && filtered.every((i) => picked.includes(i.id));
   const groupName = (k) =>
@@ -443,13 +531,47 @@ export default function RetailStock({ employee, manager }) {
       existing,
     );
   }
-  function start(ids) {
-    setNotice("");
-    setBatch(ids);
+  function tokens(list) {
+    return Object.fromEntries(list.map((i) => [i.id, i.reservation.token]));
+  }
+  async function start(ids, resume = false) {
+    const result = await send(resume ? "resume" : "reserve", {
+      ids,
+      tokens: resume ? tokens(mine) : undefined,
+    });
+    if (!result) return;
+    const queue = ids
+      .map((id) => ({
+        id,
+        token: result.items.find((i) => i.id === id)?.reservation?.token,
+      }))
+      .filter((i) => i.token);
+    if (!queue.length) return;
+    setBatch(queue);
+    pick((old) => old.filter((id) => !ids.includes(id)));
     go("batch");
   }
+  async function release(list, skip = false) {
+    if (
+      !skip &&
+      !confirm(
+        t(
+          "Release these products for other operators?",
+          "Αποδέσμευση προϊόντων για άλλους χρήστες;",
+        ),
+      )
+    )
+      return;
+    const result = await send("release", {
+      ids: list.map((i) => i.id),
+      tokens: tokens(list),
+    });
+    if (result && skip) advance();
+  }
   function advance() {
-    const rest = jobs.slice(1).map((i) => i.id);
+    const rest = jobs
+      .slice(1)
+      .map((i) => ({ id: i.id, token: i.reservation.token }));
     setBatch(rest);
     setCodes([]);
     setError("");
@@ -494,6 +616,7 @@ export default function RetailStock({ employee, manager }) {
       return;
     const ok = await send("prepare", {
       id: line.id,
+      token: line.reservation?.token,
       qty: units.length,
       codes: units,
       manual: units.includes(null),
@@ -602,7 +725,11 @@ export default function RetailStock({ employee, manager }) {
                       <small>{descriptions[key]}</small>
                     </span>
                     <b>
-                      {["count", "settings"].includes(key) ? "→" : sum(key)}
+                      {["count", "settings"].includes(key)
+                        ? "→"
+                        : key === "prepare"
+                          ? pieces(available) + pieces(mine)
+                          : sum(key)}
                     </b>
                   </button>
                 ))}
@@ -686,10 +813,10 @@ export default function RetailStock({ employee, manager }) {
                           ),
                         )
                       )
-                        advance();
+                        release([line], true);
                     }}
                   >
-                    {t("Skip", "Παράλειψη")} →
+                    {t("Skip & release", "Παράλειψη και αποδέσμευση")} →
                   </button>
                 </div>
               </div>
@@ -885,6 +1012,86 @@ export default function RetailStock({ employee, manager }) {
                   )}
                 </div>
               )}
+              {tab === "prepare" && (
+                <>
+                  <div className="store-ownership">
+                    {[
+                      [t("Available", "Διαθέσιμα"), available],
+                      [t("Assigned to me", "Δικά μου"), mine],
+                      [t("With others", "Σε άλλους"), others],
+                    ].map(([label, list]) => (
+                      <div key={label}>
+                        <small>{label}</small>
+                        <strong>{pieces(list)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  {!!mine.length && (
+                    <div className="store-controls store-pick">
+                      <button
+                        className="store-primary"
+                        onClick={() =>
+                          start(
+                            mine.map((i) => i.id),
+                            true,
+                          )
+                        }
+                      >
+                        {t("Resume my products", "Συνέχεια προετοιμασίας")} ·{" "}
+                        {pieces(mine)}
+                      </button>
+                      <button
+                        className="ps-secondary"
+                        onClick={() => release(mine)}
+                      >
+                        {t("Release mine", "Αποδέσμευση δικών μου")}
+                      </button>
+                    </div>
+                  )}
+                  {manager && !!others.length && (
+                    <details>
+                      <summary>
+                        {t("Manage assignments", "Διαχείριση αναθέσεων")} ·{" "}
+                        {pieces(others)}
+                      </summary>
+                      {[...new Set(others.map((i) => i.reservation.owner))].map(
+                        (owner) => {
+                          const list = others.filter(
+                            (i) => i.reservation.owner === owner,
+                          );
+                          return (
+                            <section key={owner}>
+                              <div className="store-controls store-pick">
+                                <strong>
+                                  {list[0].reservation.name} · {pieces(list)}
+                                </strong>
+                                <button
+                                  className="ps-secondary"
+                                  onClick={() => release(list)}
+                                >
+                                  {t("Release all", "Αποδέσμευση όλων")}
+                                </button>
+                              </div>
+                              {list.map((i) => (
+                                <div className="store-row" key={i.id}>
+                                  {unit(i)}
+                                  <b>× {i.prepare}</b>
+                                  <button
+                                    className="ps-secondary"
+                                    onClick={() => release([i])}
+                                  >
+                                    {t("Release", "Αποδέσμευση")}
+                                  </button>
+                                </div>
+                              ))}
+                            </section>
+                          );
+                        },
+                      )}
+                    </details>
+                  )}
+                </>
+              )}
               {!review && (
                 <div className="store-filters">
                   <input
@@ -942,7 +1149,7 @@ export default function RetailStock({ employee, manager }) {
                     onClick={() => start(selected.map((i) => i.id))}
                   >
                     {t("Start preparation", "Έναρξη προετοιμασίας")} ·{" "}
-                    {selected.length} →
+                    {pieces(selected)} →
                   </button>
                 </div>
               )}

@@ -1,4 +1,4 @@
-import {isManager} from "../services/station-admin.server";
+import { isManager } from "../services/station-admin.server";
 import db from "../db.server";
 import {
   deviceFor,
@@ -26,7 +26,10 @@ async function respond(request, post) {
         { enabled: false, error: "disabled" },
         { headers, status: post ? 403 : 200 },
       );
-    if (!post) return Response.json(await badge(identity.shop), { headers });
+    if (!post)
+      return Response.json(await badge(identity.shop, identity.employee.id), {
+        headers,
+      });
     const input = await request.json();
     if (input.employee !== identity.employee.id) throw Error("stale");
     return Response.json(
@@ -36,6 +39,7 @@ async function respond(request, post) {
         identity.employee.name,
         input,
         ["group", "target"].includes(input.op) && isManager(identity),
+        { id: identity.employee.id, manager: isManager(identity) },
       ),
       { headers },
     );

@@ -182,7 +182,7 @@ test("isolated shop, disabled by default, version guard, audit and only Shopify 
     },
   };
   const run = (input, manager = false) =>
-    api.retail(admin, "shop", "staff", input, manager);
+    api.retail(admin, "shop", "staff", input, manager, { id: "employee" });
   assert.equal((await api.badge("shop")).enabled, false);
   await assert.rejects(run({ op: "sync" }), /disabled/);
   assert.equal(calls, 0);
@@ -197,7 +197,9 @@ test("isolated shop, disabled by default, version guard, audit and only Shopify 
   const b = await run({ op: "sync" });
   assert.equal(b.items[0].prepare, 1);
   assert.equal(b.history.length, 0);
+  const claim = await run({ op: "reserve", ids: ["v"] });
   const c = await run({
+    token: claim.items[0].reservation.token,
     op: "prepare",
     id: "v",
     qty: 1,
@@ -298,4 +300,86 @@ test("mixed retail confirmation validates scans and records only manual units", 
   assert.equal(result.ready, 2);
   assert.equal(state.items.v.shelf, 0);
   assert.throws(() => change(state, input, false), /stock/);
+});
+test("two operators race, resume, skip, release, prepare and share ready stock", async () => {
+  const state = prep(0);
+  state.items.w = { ...state.items.v, id: "w", title: "Other perfume" };
+  state.items.x = { ...state.items.v, id: "x", title: "Third perfume" };
+  let record = { enabled: true, revision: 0, state };
+  const db = (globalThis.retailMock = {
+    retailStock: {
+      findUnique: async () => structuredClone(record),
+      updateMany: async ({ where, data }) => {
+        if (record.revision !== where.revision) return { count: 0 };
+        record = structuredClone(data);
+        return { count: 1 };
+      },
+    },
+    retailEvent: { create: async () => {} },
+    $transaction: async (f) => f(db),
+  });
+  const admin = {
+    graphql: async () => ({
+      json: () => ({ data: { productVariant: variant() } }),
+    }),
+  };
+  const run = (id, input) =>
+    api.retail(admin, "shop", id, input, false, {
+      id,
+      manager: id === "owner",
+    });
+  const claim = (id, ...ids) => run(id, { op: "reserve", ids });
+  const token = (r, id) => r.items.find((i) => i.id === id).reservation?.token;
+  const race = await Promise.allSettled([claim("a", "v"), claim("b", "v")]);
+  assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+  const [winner, other] =
+    race[0].status === "fulfilled" ? ["a", "b"] : ["b", "a"];
+  const first = token(race.find((r) => r.status === "fulfilled").value, "v");
+  assert.equal(token(await run(other, { op: "read" }), "v"), undefined);
+  assert.equal(token(await run(winner, { op: "read" }), "v"), first);
+  await assert.rejects(claim(other, "w", "v"), /reserved/);
+  assert.equal(record.state.items.w.reservation, undefined);
+  const [second, third] = await Promise.all([
+    claim(other, "w"),
+    claim(winner, "x"),
+  ]);
+  const release = { op: "release", ids: ["v"], tokens: { v: first } };
+  await assert.rejects(run(other, { ...release, manager: true }), /reserved/);
+  const prepare = {
+    op: "prepare",
+    id: "v",
+    token: first,
+    qty: 2,
+    codes: ["abc", "abc"],
+  };
+  await assert.rejects(run(other, prepare), /reserved/);
+  const resumed = await run(winner, { ...release, op: "resume" });
+  await assert.rejects(run(winner, prepare), /reserved/);
+  await run("owner", { ...release, tokens: { v: token(resumed, "v") } });
+  await assert.rejects(
+    run(winner, { ...prepare, token: token(resumed, "v") }),
+    /reserved/,
+  );
+  await run(winner, {
+    op: "release",
+    ids: ["x"],
+    tokens: { x: token(third, "x") },
+  });
+  assert.equal(record.state.items.x.reservation, undefined);
+  const next = await claim(winner, "v");
+  await Promise.all([
+    run(winner, { ...prepare, token: token(next, "v") }),
+    run(other, { ...prepare, id: "w", token: token(second, "w") }),
+  ]);
+  assert.equal(record.state.items.v.ready, 2);
+  assert.equal(record.state.items.w.ready, 2);
+  assert.equal(record.state.items.v.reservation, undefined);
+  await assert.rejects(
+    run(winner, { ...prepare, token: token(next, "v") }),
+    /reserved/,
+  );
+  await run(other, { op: "transferAll", revision: record.revision });
+  assert.equal(record.state.items.v.shelf, 2);
+  assert.equal(record.state.items.w.shelf, 2);
+  assert.equal(record.state.items.v.ready, 0);
 });
