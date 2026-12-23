@@ -200,9 +200,11 @@ export function change(state, input, admin, now) {
         Array.isArray(input.codes) &&
           input.codes.length === qty &&
           input.codes.every((c) =>
-            item.codes.length
-              ? item.codes.includes(c)
-              : c === null && input.manual === true,
+            c === null
+              ? input.manual === true &&
+                (!item.codes.length ||
+                  input.manualReason === "missing-or-unreadable")
+              : item.codes.includes(c),
           ),
         "barcode",
       );
@@ -220,7 +222,15 @@ export function change(state, input, admin, now) {
     id,
     title: item.title + " " + item.variantTitle,
     qty,
-    manual: op === "prepare" && !item.codes.length,
+    manual: op === "prepare" && input.codes.includes(null),
+    ...(op === "prepare" && input.codes.includes(null)
+      ? {
+          manualQty: input.codes.filter((code) => code === null).length,
+          manualReason: item.codes.length
+            ? "missing-or-unreadable"
+            : "no-code-on-file",
+        }
+      : {}),
     from: item.shelf,
     to: raw.shelf,
     ready: raw.ready,
@@ -240,8 +250,13 @@ export function retailList(items, tab, group = "", query = "") {
   });
 }
 
-const nameOrder = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+const nameOrder = new Intl.Collator("en", {
+  sensitivity: "base",
+  numeric: true,
+});
 export function compareRetailNames(a, b) {
-  return nameOrder.compare(a.title, b.title) ||
-    nameOrder.compare(a.variantTitle || "", b.variantTitle || "");
+  return (
+    nameOrder.compare(a.title, b.title) ||
+    nameOrder.compare(a.variantTitle || "", b.variantTitle || "")
+  );
 }

@@ -158,7 +158,7 @@ function sayResult(kind,language,delay,next,carrier,line,phrase){
       const text=phrase|| (kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
         next&&!wrong?result+". "+productName(language,next):result);
       const parts=[[language,text]];
-      if(line&&next&&fullGuide())parts.push(...productSpeech(line,language));
+      if(line&&(next||(kind==="item"&&next===0))&&fullGuide())parts.push(...productSpeech(line,language));
       speakParts(engine,parts.filter(([,text])=>text));
     }catch{/* the visual result and beep still work */}
   },delay);
