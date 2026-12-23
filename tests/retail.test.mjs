@@ -383,3 +383,15 @@ test("two operators race, resume, skip, release, prepare and share ready stock",
   assert.equal(record.state.items.w.shelf, 2);
   assert.equal(record.state.items.v.ready, 0);
 });
+test("wrong barcode does not change shelf or ready, valid and manual units transfer together",()=>{
+ const s=prep(0);
+ const submit=(codes)=>change(s,{op:"prepare",id:"v",qty:codes.length,codes,manual:true,manualReason:"missing-or-unreadable"},false);
+ assert.throws(()=>submit(["wrong"]),/barcode/);
+ assert.equal(s.items.v.ready,0);
+ submit([null,"abc"]);
+ assert.equal(s.items.v.ready,2);
+ change(s,{op:"transferAll"},false);
+ catalog(s,[variant()]);
+ assert.equal(s.items.v.shelf,2);
+ assert.equal(rows(s)[0].prepare,0);
+});
