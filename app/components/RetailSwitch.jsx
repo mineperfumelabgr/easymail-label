@@ -444,6 +444,7 @@ export default function RetailStock({ employee, manager }) {
     root.addEventListener("click", refocus);
     return () => root.removeEventListener("click", refocus);
   }, [line?.id, !!counting, busy, review]);
+  const wrongBarcode=t("Wrong barcode · not counted. Scan again or confirm one unit manually.","Λάθος barcode · δεν μετρήθηκε. Σαρώστε ξανά ή επιβεβαιώστε ένα τεμάχιο χειροκίνητα.");
   const changed = count && count.snapshot !== snapshot;
   function adjust(id, value) {
     if (changed || busy) return;
@@ -463,7 +464,8 @@ export default function RetailStock({ employee, manager }) {
         setNotice("");
         sound("wrong", lang);
       }
-      setError(t("Wrong or unknown barcode", "Λάθος ή άγνωστο barcode"));
+      setError(line ? wrongBarcode : t("Wrong or unknown barcode", "Λάθος ή άγνωστο barcode"));
+      input.current.focus({preventScroll:true});
       return;
     }
     setError("");
@@ -488,7 +490,11 @@ export default function RetailStock({ employee, manager }) {
       <div>
         <strong>{name(i)}</strong>
         <small>
-          {labels.shelf} {i.shelf} / {i.target} · {t("Upstairs", "Επάνω")}{" "}
+          {labels.shelf} {i.shelf} / {i.target}
+          {["prepare","ready","shelf"].includes(tab)&&<>
+            {" · "}{labels.ready} {i.ready}{" · "}{t("Still to prepare","Απομένουν για προετοιμασία")} {i.prepare}
+          </>}
+          {" · "}{t("Upstairs", "Επάνω")}{" "}
           {i.available == null ? t("Unknown", "Άγνωστο") : i.free}
           {tab === "waiting" && i.prepare > 0 && (
             <>
@@ -690,7 +696,7 @@ export default function RetailStock({ employee, manager }) {
       {["prepare", "ready", "waiting", "shelf"].includes(tab) && !line && (
         <p>{descriptions[tab]}</p>
       )}
-      {error && (
+      {error && error!==wrongBarcode && (
         <div role="alert" className="ps-feedback ps-error">
           {error} {(line || counting) && refresh}
         </div>
@@ -763,6 +769,7 @@ export default function RetailStock({ employee, manager }) {
                 {codes.length < line.prepare ? (
                   <>
                     {line.codes.length > 0 && scanner}
+                    {error===wrongBarcode&&<p role="alert" className="ps-feedback ps-error">{wrongBarcode}</p>}
                     <button className="ps-secondary" onClick={manualUnit}>
                       {t(
                         "Missing or unreadable barcode · Confirm one",
@@ -780,24 +787,17 @@ export default function RetailStock({ employee, manager }) {
                         )}
                   </strong>
                 )}
+                {codes.length>0&&codes.length<line.prepare&&<>
+                  <p role="status">{t("Not saved yet. Continue or save only the units checked.","Δεν αποθηκεύτηκαν ακόμη. Συνεχίστε ή αποθηκεύστε μόνο τα ελεγμένα τεμάχια.")}</p>
+                  <button className="store-primary" disabled={!!error&&error!==wrongBarcode} onClick={()=>done(codes)}>
+                    {t("Save to ready for transfer","Αποθήκευση στα έτοιμα για μεταφορά")} · {codes.length}
+                  </button>
+                </>}
                 <ProductPackagingGuide
                   key={line.id}
                   line={line}
                   scannerRef={input}
                 />
-                {codes.length > 0 && codes.length < line.prepare && (
-                  <button
-                    className="ps-secondary"
-                    disabled={!!error}
-                    onClick={() => done(codes)}
-                  >
-                    {t(
-                      "Save partial quantity",
-                      "Αποθήκευση μέρους της ποσότητας",
-                    )}{" "}
-                    · {codes.length}
-                  </button>
-                )}
                 <div className="store-controls">
                   <button
                     className="ps-secondary"
@@ -817,8 +817,8 @@ export default function RetailStock({ employee, manager }) {
                         !codes.length ||
                         confirm(
                           t(
-                            "Skip and discard these scans?",
-                            "Παράλειψη και διαγραφή σαρώσεων;",
+                            "Release without saving the checked units? To keep them, cancel and save first.",
+                            "Αποδέσμευση χωρίς αποθήκευση; Για να κρατήσετε τα τεμάχια, ακυρώστε και αποθηκεύστε πρώτα.",
                           ),
                         )
                       )

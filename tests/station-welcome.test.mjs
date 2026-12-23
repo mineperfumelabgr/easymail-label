@@ -134,3 +134,16 @@ test('retail confirms and speaks a new single variant without an ordinal',()=>{
  for(const u of calls)u.onend();
  assert.deepEqual(calls.map(x=>x.text),['Σωστό','Corium','20 μιλιλίτρα']);
 });
+test('retail rejects a wrong barcode without removing a manual unit and permits a retry',()=>{
+ const source=readFileSync('app/components/RetailSwitch.jsx','utf8');
+ const logic=source.slice(source.indexOf('  function scan(e)'),source.indexOf('  const scanner ='));
+ const line={id:'v',codes:['abc']},accepted=[null];
+ const field={value:'bad',focus(){}};
+ const ctx={line,active:[line],busy:false,lock:{current:false},input:{current:field},setNotice(){},setError(e){ctx.error=e},sound(){},lang:'el',wrongBarcode:'wrong',acceptUnit:c=>accepted.push(c)};
+ runInNewContext(logic,ctx);
+ ctx.scan({preventDefault(){}});
+ assert.equal(ctx.error,'wrong');assert.equal(field.value,'');assert.deepEqual(accepted,[null]);
+ field.value='abc';ctx.scan({preventDefault(){}});
+ assert.equal(ctx.error,'');assert.deepEqual(accepted,[null,'abc']);
+ assert.match(source,/disabled=\{!!error\s*&&\s*error\s*!==\s*wrongBarcode\}/);
+});
