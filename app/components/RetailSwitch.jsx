@@ -1,3 +1,4 @@
+import ScanSequence from "./ScanSequence";
 import { retailList, compareRetailNames } from "../services/retail";
 import { useState, useEffect, useRef } from "react";
 import { useStationLanguage } from "./Language";
@@ -107,6 +108,7 @@ export default function RetailStock({ employee, manager }) {
   const [group, setGroup] = useState(""),
     [q, setQ] = useState(""),
     [picked, pick] = useState([]),
+    [finished,setFinished] = useState([]),
     [batch, setBatch] = useState([]),
     [codes, setCodes] = useState([]);
   const [count, setCount] = useState(null),
@@ -547,6 +549,7 @@ export default function RetailStock({ employee, manager }) {
       }))
       .filter((i) => i.token);
     if (!queue.length) return;
+    setFinished([]);
     setBatch(queue);
     pick((old) => old.filter((id) => !ids.includes(id)));
     go("batch");
@@ -568,7 +571,8 @@ export default function RetailStock({ employee, manager }) {
     });
     if (result && skip) advance();
   }
-  function advance() {
+  function advance(savedQuantity = 0) {
+    if(savedQuantity) setFinished(previous=>[...previous,{id:line.id,title:line.title,variantTitle:line.variantTitle,image:line.image,quantity:savedQuantity}]);
     const rest = jobs
       .slice(1)
       .map((i) => ({ id: i.id, token: i.reservation.token }));
@@ -634,7 +638,7 @@ export default function RetailStock({ employee, manager }) {
           labels.ready,
       );
       pick((ids) => ids.filter((id) => id !== line.id));
-      advance();
+      advance(units.length);
     }
   }
   const countTotal = count
@@ -737,6 +741,11 @@ export default function RetailStock({ employee, manager }) {
             </>
           ) : route === "batch" ? (
             line ? (
+              <ScanSequence
+                language={lang}
+                items={[...finished,...jobs.map(item=>({...item,quantity:item.prepare}))]}
+                counts={{...Object.fromEntries(finished.map(item=>[item.id,item.quantity])),[line.id]:codes.length}}
+                activeId={line.id}>
               <div className="store-job" key={line.id}>
                 <small>
                   {t("Remaining products", "Προϊόντα που απομένουν")} ·{" "}
@@ -820,6 +829,7 @@ export default function RetailStock({ employee, manager }) {
                   </button>
                 </div>
               </div>
+            </ScanSequence>
             ) : (
               <button onClick={back}>
                 {t("Return to list", "Πίσω στη λίστα")}

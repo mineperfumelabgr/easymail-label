@@ -1,3 +1,4 @@
+import ScanSequence from "./ScanSequence";
 import {packedContents} from "../services/reopened-order";
 import {ProductHelp} from "./ProductLabels";
 import AssignmentDialog from "./AssignmentDialog";
@@ -310,6 +311,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
 
     <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("PRODUCT CHECK")}</p><strong>{productsComplete?tr("All products verified"):tr("Scan one product at a time")}</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label={tr("Products verified")}/><small>{productsComplete?tr("Product check complete"):(required-verified)+tr(" item(s) left to scan")}</small></div>
     <div className="ps-section-heading"><h3>{tr("Items to pack")}</h3><span>{lines.length}{tr(" product lines")}</span></div>
+    <ScanSequence items={lines} activeId={activeLine?.id} counts={counts} language={language}>
     <div className="ps-items ps-guided-items">{lines.map((line,i)=>{
       const count=counts[line.id]||0;
       const done=count===line.quantity;
@@ -335,6 +337,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
         </div>}
       </div>;
     })}</div>
+    </ScanSequence>
     {notice?.manual&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
     {stage==="notes"&&note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note ps-note-final "+(noteConfirmed?"ps-note-confirmed":stage==="notes"?"ps-note-active":"")} aria-label={tr("Order notes")}><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?tr("Order notes · Confirmed"):stage==="notes"?tr("NEXT ACTION · Follow order notes"):tr("Order notes · Check after products")}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy||!!warning||(!noteConfirmed&&stage!=="notes")} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?tr("✓ Notes read & followed"):tr("Confirm notes read & followed")}</button></section>}
     {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div><SamplesPhoto/><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></section>}
