@@ -24,3 +24,8 @@ test("the list tracks units, highlights only the active product and retains comp
  assert.equal(next.match(/<input /g).length,1);
  assert.doesNotMatch(next,/<button/);
 });
+test("classic order expands identical units and follows the second scan",()=>{
+ const html=renderToStaticMarkup(h(mod.exports.default,{items:items.slice(0,1),activeId:0,counts:{0:1},language:"el",perUnit:true}));
+ assert.match(html,/✓.*1 \/ 2.*Corium.*Τώρα.*2 \/ 2.*Corium/);
+ assert.equal(html.match(/<img /g).length,2);
+});
