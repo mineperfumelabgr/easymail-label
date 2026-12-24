@@ -122,6 +122,7 @@ export default function RetailStock({ employee, manager }) {
     ready: t("Ready to transfer", "Για μεταφορά"),
     shelf: t("On shelf", "Στο κατάστημα"),
     waiting: t("Waiting for stock", "Σε αναμονή"),
+    discrepancies: t("Stock discrepancies", "Αποκλίσεις αποθέματος"),
     count: t("Stock count", "Απογραφή"),
     ...(manager
       ? { settings: t("Stock targets", "Ρυθμίσεις αποθέματος") }
@@ -144,6 +145,7 @@ export default function RetailStock({ employee, manager }) {
       "Missing units without confirmed stock upstairs.",
       "Τεμάχια που λείπουν χωρίς επιβεβαιωμένο απόθεμα επάνω.",
     ),
+    discrepancies: t("Check shelf and ready units against Shopify.", "Έλεγχος ραφιού και έτοιμων τεμαχίων με βάση το Shopify."),
     count: t(
       "Count all units or correct saved quantities.",
       "Πλήρης απογραφή ή διόρθωση ποσοτήτων.",
@@ -165,6 +167,7 @@ export default function RetailStock({ employee, manager }) {
         : data?.items || [],
     active = items.filter((i) => i.target > 0),
     sum = (k) => items.reduce((n, i) => n + i[k], 0);
+  const discrepancies = items.filter(i=>i.discrepancy).sort(compareRetailNames);
   const available = items.filter((i) => i.prepare && !i.reservation);
   const mine = items.filter(
     (i) => i.prepare && i.reservation?.owner === employee,
@@ -379,7 +382,7 @@ export default function RetailStock({ employee, manager }) {
       !data ||
       busy ||
       error ||
-      !["home", "prepare", "shelf", "ready", "waiting"].includes(tab) ||
+      !["home", "prepare", "shelf", "ready", "waiting", "discrepancies"].includes(tab) ||
       route === "batch" ||
       picked.length
     )
@@ -718,6 +721,11 @@ export default function RetailStock({ employee, manager }) {
                   )}
                 </p>
               )}
+              {discrepancies.length>0 && <div role="alert" className="store-pick-tip">
+                <strong>{t("Check stock","Έλεγχος αποθέματος")} · {discrepancies.length}</strong>
+                <p>{t("Recorded units exceed Shopify physical stock.","Τα καταγεγραμμένα τεμάχια ξεπερνούν το φυσικό απόθεμα του Shopify.")}</p>
+                <button onClick={()=>go("discrepancies")}>{t("Review products","Έλεγχος προϊόντων")}</button>
+              </div>}
               <div className="store-menu">
                 {Object.entries(labels).map(([key, title]) => (
                   <button
@@ -739,11 +747,31 @@ export default function RetailStock({ employee, manager }) {
                         ? "→"
                         : key === "prepare"
                           ? pieces(available) + pieces(mine)
-                          : sum(key)}
+                          : key === "discrepancies" ? discrepancies.length : sum(key)}
                     </b>
                   </button>
                 ))}
               </div>
+            </>
+          ) : tab === "discrepancies" ? (
+            <>
+              <p>{t("Compare shelf plus ready units with Shopify on hand, including committed orders. Recount before correcting.",
+                "Συγκρίνετε το άθροισμα των τεμαχίων στο ράφι και των έτοιμων με το φυσικό απόθεμα Shopify, μαζί με τα δεσμευμένα. Μετρήστε πριν τη διόρθωση.")}</p>
+              {!discrepancies.length && <p role="status">{t("No discrepancies detected.","Δεν εντοπίστηκαν αποκλίσεις.")}</p>}
+              {discrepancies.map(i=><article key={i.id} className="store-pick-tip">
+                <div className="store-unit">
+                  <img alt="" src={i.image || "/packing-icon?size=192"} />
+                  <div><strong>{name(i)}</strong>
+                    <div>{labels.shelf} · {i.shelf}　{labels.ready} · {i.ready}</div>
+                    <strong>{t("Shopify on hand","Φυσικό απόθεμα Shopify")} · {i.onHand}</strong>
+                  </div>
+                </div>
+              </article>)}
+              {items.some(i=>i.shelf+i.ready>0 && i.onHand==null) && <p>{t("Items without a confirmed Shopify count were excluded.","Εξαιρέθηκαν προϊόντα χωρίς επιβεβαιωμένο απόθεμα Shopify.")}</p>}
+              {discrepancies.length>0 && <>
+                <button onClick={()=>go("count",true)}>{labels.count}</button>
+                {discrepancies.some(i=>i.ready>0) && <button className="ps-secondary" onClick={()=>go("ready",true)}>{labels.ready}</button>}
+              </>}
             </>
           ) : route === "batch" ? (
             line ? (

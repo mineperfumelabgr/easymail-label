@@ -1,7 +1,7 @@
 import db from "../db.server";
 import { packingOrder } from "./packing-station.server";
 import { remainingLines } from "./packing-station";
-import { change } from "./retail";
+import { change, physicalStock, physicalFields } from "./retail";
 
 export async function orderShelf(identity, input, getAdmin) {
   const { shop, employee } = identity;
@@ -25,7 +25,23 @@ export async function orderShelf(identity, input, getAdmin) {
     const record = await stock(db);
     const item = record?.state.items[id];
     if (!record?.enabled || !record.state.since || !item || item.archived) return {};
-    return { shelf:item.shelf, taken:!!await taken(db) };
+    const status = { shelf:item.shelf, taken:!!await taken(db) };
+    if (!status.taken && item.shelf > 0) {
+      try {
+        const admin = await getAdmin();
+        const response = await admin.graphql(
+          `query PackingPhysicalStock($id:ID!){productVariant(id:$id){${physicalFields}}}`,
+          {variables:{id},signal:AbortSignal.timeout(3500)}
+        );
+        const {data,errors} = await response.json();
+        const physical = physicalStock(data?.productVariant?.inventoryItem);
+        if (!errors?.length && physical === item.shelf && item.ready === 0)
+          status.recommend = true;
+      } catch {
+        // A missing physical count must never prevent manual picking.
+      }
+    }
+    return status;
   }
   if (input.op !== "takeOrderUnit") throw Error("invalid");
   const pickup = row.carrier === "Pickup";
