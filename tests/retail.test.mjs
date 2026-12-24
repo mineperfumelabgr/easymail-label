@@ -395,3 +395,26 @@ test("wrong barcode does not change shelf or ready, valid and manual units trans
  assert.equal(s.items.v.shelf,2);
  assert.equal(rows(s)[0].prepare,0);
 });
+
+test("compare shelf plus ready with physical stock, never with sellable stock",()=>{
+ const s=prep(2);
+ const v=variant();
+ v.inventoryQuantity=0;
+ const levels=v.inventoryItem.inventoryLevels={pageInfo:{hasNextPage:false},nodes:[]};
+ const check=(qty,expected)=>{
+   levels.nodes=[{quantities:[{name:"on_hand",quantity:qty}]}];
+   catalog(s,[v]);
+   const [row]=rows(s);
+   assert.equal(row.discrepancy,expected);
+   assert.equal(row.shelf,2);
+ };
+ check(2,false);
+ check(0,true);
+ check(1,true);
+ s.items.v.ready=1;
+ check(2,true);
+ check(3,false);
+ levels.pageInfo.hasNextPage=true;
+ check(0,false);
+ assert.equal(s.items.v.onHand,null);
+});

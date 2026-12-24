@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import db from "../db.server";
-import { initial, catalog, rows, sales, change } from "./retail";
+import { initial, catalog, rows, sales, change, physicalFields, physicalStock } from "./retail";
 const variants = `query RetailCatalog($after:String){
  productVariants(first:50,after:$after){
  pageInfo{hasNextPage endCursor}
- nodes{id title barcodes(first:10){nodes{value}} inventoryQuantity inventoryItem{tracked}
+ nodes{id title barcodes(first:10){nodes{value}} inventoryQuantity ${physicalFields}
  media(first:1){nodes{preview{image{url(transform:{maxWidth:160})}}}}
  product{status title productType isGiftCard tags main:inCollection(id:"gid://shopify/Collection/656458744156") last:inCollection(id:"gid://shopify/Collection/656458875228") featuredMedia{preview{image{url(transform:{maxWidth:160})}}}}}
  }}`;
@@ -181,7 +181,7 @@ async function applyRetail(admin, shop, actor, input, manager, operator) {
         throw Error("reserved");
       const result = await (
         await admin.graphql(
-          `query RetailAvailable($id:ID!){productVariant(id:$id){inventoryQuantity inventoryItem{tracked} product{status}}}`,
+          `query RetailAvailable($id:ID!){productVariant(id:$id){inventoryQuantity ${physicalFields} product{status}}}`,
           { variables: { id: i.id } },
         )
       ).json();
@@ -194,6 +194,7 @@ async function applyRetail(admin, shop, actor, input, manager, operator) {
       )
         throw Error("refresh");
       i.available = v.inventoryQuantity;
+      i.onHand = physicalStock(v.inventoryItem);
     }
     events.push({ action: op, details: change(state, input, manager, now) });
     if (op === "prepare") delete state.items[input.id].reservation;

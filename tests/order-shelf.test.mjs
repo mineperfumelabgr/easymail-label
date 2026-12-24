@@ -20,6 +20,21 @@ test("physical shelf takes are per order unit, shared across assignments and tri
  const {orderShelf}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
  const group={status:"OPEN",lineItems:{pageInfo:{},nodes:[{lineItem:{variant:{id:"v"}},remainingQuantity:2}]}};
  const take=(params={})=>orderShelf({shop:"s",employee:{id:"a",name:"Operator"}},{op:"takeOrderUnit",orderId:"o",id:"v",unit:1,...params},()=>({fulfillmentOrders:{pageInfo:{},nodes:[group]}}));
+ let qty=2;
+ const read=()=>orderShelf({shop:"s",employee:{id:"a"}},{op:"orderShelf",orderId:"o",id:"v",unit:1},()=>({
+  graphql:()=>({json:()=>({data:{productVariant:{inventoryItem:{tracked:true,inventoryLevels:{
+   pageInfo:{hasNextPage:false},nodes:[{quantities:[{name:"on_hand",quantity:qty}]}]
+  }}}}})})
+ }));
+ assert.equal((await read()).recommend,true);
+ state.items.v.ready=1;
+ assert.ok(!(await read()).recommend);
+ state.items.v.ready=0;
+ qty=3;
+ assert.ok(!(await read()).recommend);
+ qty=0;
+ assert.ok(!(await read()).recommend);
+ assert.equal(events.size,0);
  await take();
  row.id="reassigned";
  await take();

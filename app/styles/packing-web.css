@@ -86,3 +86,4 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
 .ps-queue-product {display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:8px;border-top:1px solid #c8d6e5;line-height:1.35}
 .ps-queue-product img {object-fit:contain;background:white;border-radius:6px}
 .packing-station .ps-guided-scan button.ps-shelf-pick {width:100%;background:#e5efff;color:#163f80;border:1px solid #7197d5;min-height:46px}
+.packing-station .store-pick-tip {display:grid;gap:8px;padding:12px 15px;border:1px solid #e6a145;border-inline-start:5px solid #cc6909;border-radius:12px;background:#fff3dd;color:#743508;font-size:16px;line-height:1.45;overflow-wrap:anywhere}

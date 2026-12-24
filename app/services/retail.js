@@ -30,6 +30,22 @@ export function category(v) {
   )?.[1];
   return ml ? ml + " ml" : "Other";
 }
+// Retail and online use one shared physical stock, including committed orders.
+export const physicalFields = `inventoryItem{tracked inventoryLevels(first:3){
+  pageInfo{hasNextPage} nodes{quantities(names:["on_hand"]){name quantity}}
+}}`;
+export function physicalStock(inventory) {
+  const levels = inventory?.inventoryLevels;
+  if (!inventory?.tracked || levels?.pageInfo?.hasNextPage !== false || !levels.nodes?.length) return null;
+  let total = 0;
+  for (const level of levels.nodes) {
+    const qty = level?.quantities?.find(q => q.name === "on_hand")?.quantity;
+    if (!Number.isInteger(qty)) return null;
+    total += qty;
+  }
+  return total;
+}
+
 export function catalog(state, variants) {
   for (const item of Object.values(state.items)) item.archived = true;
   for (const v of variants) {
@@ -49,6 +65,7 @@ export function catalog(state, variants) {
       mainCollection: v.product.main,
       lastPieces: v.product.last,
       group,
+      onHand: physicalStock(v.inventoryItem),
       available:
         v.inventoryItem.tracked && Number.isInteger(v.inventoryQuantity)
           ? v.inventoryQuantity
@@ -77,6 +94,7 @@ export function rows(state) {
       const prepare = state.since ? Math.min(gap, free) : 0;
       return {
         ...i,
+        discrepancy: Number.isInteger(i.onHand) && i.shelf + i.ready > Math.max(0,i.onHand),
         target,
         free,
         prepare,

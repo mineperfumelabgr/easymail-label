@@ -40,8 +40,12 @@ export default function OrderShelf({employee, orderId, line, unit, el, busy, loc
   if (!status) return null;
   if (status.taken) return <strong role="status">{el?"✓ Από το κατάστημα · Σάρωσε το προϊόν":"✓ Taken from store · Scan this item"}</strong>;
   if (!status.error && status.shelf===undefined) return null;
-  return <button type="button" className="ps-shelf-pick" disabled={busy||status.shelf===0} onClick={take}>
+  return <>
+    {status.recommend && <div role="status" className="store-pick-tip">
+      {el?"Δεν υπάρχει απόθεμα επάνω. Προτείνεται παραλαβή από το φυσικό κατάστημα.":"No stock upstairs. We recommend taking this item from the store."}
+    </div>}
+    <button type="button" className="ps-shelf-pick" disabled={busy||status.shelf===0} onClick={take}>
     {status.error ? (el?"Έλεγχος αποθέματος ξανά":"Recheck store stock") :
       (el?"Πάρε από το κατάστημα":"Take from store")+" · "+status.shelf}
-  </button>
+  </button></>
 }
