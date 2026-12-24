@@ -1,3 +1,4 @@
+import { orderShelf } from "../services/order-shelf.server";
 import { isManager } from "../services/station-admin.server";
 import db from "../db.server";
 import {
@@ -32,6 +33,8 @@ async function respond(request, post) {
       });
     const input = await request.json();
     if (input.employee !== identity.employee.id) throw Error("stale");
+    if (["orderShelf", "takeOrderUnit"].includes(input.op))
+      return Response.json(await orderShelf(identity, input, () => packingAdmin(identity)), { headers });
     return Response.json(
       await retail(
         await packingAdmin(identity),

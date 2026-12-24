@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 const mocks = {
+  "order-shelf.server": "export const orderShelf=()=>({})",
   "db.server":
     "export default new Proxy({},{get:(_,key)=>globalThis.vis.db[key]})",
   "packing-access.server": `export const deviceFor=()=>globalThis.vis.device,packingIdentity=()=>globalThis.vis.identity,checkOrigin=()=>{},noStoreHeaders=()=>({}),checkPackingPin=()=>({employee:globalThis.vis.employee}),packingAdmin=()=>({})`,

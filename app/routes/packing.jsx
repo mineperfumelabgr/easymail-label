@@ -10,7 +10,8 @@ import "../styles/station-language.css";
 import {usePackingSessionRestore} from '../hooks/usePackingSessionRestore';
 import {cancelRework} from "../services/rework-cancel.server";
 import {reworkAction} from '../services/packing-rework.server';
-import {packingOrder,packingLines} from "../services/packing-station.server";
+import {remainingLines} from "../services/packing-station";
+import {packingOrder} from "../services/packing-station.server";
 import {warmPrinter,isAndroid,supported} from "../services/bluetooth-printer.client";
 import {PrinterPanel} from "../components/PrinterPanel";
 import {useEffect,useState,useRef} from "react";
@@ -39,7 +40,7 @@ export async function loader({request}){
     if(p.has("queueItems")){try{
       const row=await db.packingStationPending.findFirst({where:{shop:identity.shop,employeeId:identity.employee.id,id:String(p.get("queueItems"))}});
       if(!row)return data({error:"Order no longer assigned."},{headers:noStoreHeaders()});
-      const items=row.message==="ADMIN_REWORK"?(await db.packingRework.findFirst({where:{shop:identity.shop,pendingId:row.id,employeeId:identity.employee.id}}))?.items:await packingLines(admin,await packingOrder(admin,row.orderId,{allowPickup:true}),{pickup:row.carrier==="Pickup"});
+      const items=row.message==="ADMIN_REWORK"?(await db.packingRework.findFirst({where:{shop:identity.shop,pendingId:row.id,employeeId:identity.employee.id}}))?.items:remainingLines(await packingOrder(admin,row.orderId,{allowPickup:true}),{pickup:row.carrier==="Pickup"});
       return data({items:(items||[]).map(({title,variantTitle,quantity,image})=>({title,variantTitle,quantity,image}))},{headers:noStoreHeaders()});
     }catch{return data({error:"Could not load products. Close and reopen to retry."},{headers:noStoreHeaders()});}}
     const requested=p.get("view");

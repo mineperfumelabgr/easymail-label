@@ -1,9 +1,21 @@
 import {useEffect, useRef} from "react";
 import "../styles/scan-sequence.css";
 
-export default function ScanSequence({items, activeId, counts, language, children}) {
+export default function ScanSequence({items, activeId, counts, language, perUnit, children}) {
   const list = useRef(null);
   const el = language === "el";
+  if (perUnit) {
+    const progress = {};
+    const current = activeId;
+    items = items.flatMap(item => Array.from({length:item.quantity}, (_, n) => {
+      const id = item.id + ":" + n;
+      const scanned = counts[item.id] || 0;
+      if (current === item.id && scanned === n) activeId = id;
+      progress[id] = Number(n < scanned);
+      return {...item, id, quantity:1, unitLabel:item.quantity>1?(n+1)+" / "+item.quantity:null};
+    }));
+    counts = progress;
+  }
   const index = items.findIndex(item => item.id === activeId);
   const show = items.length > 1 && index >= 0;
   useEffect(() => {
@@ -31,7 +43,7 @@ export default function ScanSequence({items, activeId, counts, language, childre
           return <li key={item.id} aria-current={active?"step":undefined} className={done?"sequence-done":undefined}>
             <img src={item.image || "/packing-icon?size=192"} alt="" width="46" height="54" loading={i<=index+2?"eager":"lazy"}/>
             <div>
-              <div className="sequence-meta"><span>{done?"✓":caption}</span><b>{active||done?count+" / "+item.quantity:"× "+item.quantity}</b></div>
+              <div className="sequence-meta"><span>{done?"✓":caption}</span><b>{item.unitLabel || (active||done?count+" / "+item.quantity:"× "+item.quantity)}</b></div>
               <strong>{item.title}</strong>
               {item.variantTitle && item.variantTitle!=="Default Title" && <span>{item.variantTitle}</span>}
             </div>

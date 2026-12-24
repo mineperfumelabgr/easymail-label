@@ -1,3 +1,4 @@
+import OrderShelf from "./OrderShelf";
 import ScanSequence from "./ScanSequence";
 import {packedContents} from "../services/reopened-order";
 import {ProductHelp} from "./ProductLabels";
@@ -96,12 +97,25 @@ function QueueItems({row,current}){
   const tr=useTranslation();
   const request=useFetcher();
   const items=current?.length?current:request.data?.items;
-  return <details className="ps-contents" onToggle={e=>{
-    if(e.currentTarget.open&&!items&&request.state==="idle")request.load("/packing?queueItems="+encodeURIComponent(row.id));
-    if(!e.currentTarget.open)document.querySelector(".ps-guided-scan input,.ps-scan-card input")?.focus({preventScroll:true});
-  }}><summary aria-label={tr("Products ")+row.orderName}>{tr("Products")}</summary>
-  {items?.map((i,n)=><div key={n}>{i.quantity} × {i.title} · {i.variantTitle}</div>)}
-  {!items&&<small>{tr(request.data?.error)||tr("Loading…")}</small>}</details>;
+  const anchor=useRef(null);
+  const load=request.load;
+  useEffect(()=>{
+    if(items||request.data||request.state!=="idle")return;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      observer.disconnect();
+      load("/packing?queueItems="+encodeURIComponent(row.id));
+    });
+    observer.observe(anchor.current);
+    return ()=>observer.disconnect();
+  },[row.id,items,request.data,request.state,load]);
+  return <div className="ps-contents" ref={anchor} aria-label={tr("Products ")+row.orderName}>
+    {items?.map((i,n)=><div className="ps-queue-product" key={n}>
+      <img src={i.image||"/packing-icon?size=192"} alt="" width="42" height="48" loading="lazy"/>
+      <div><strong>{i.title}</strong><div>{i.variantTitle} × {i.quantity}</div></div>
+    </div>)}
+    {!items&&<small>{tr(request.data?.error)||tr("Loading…")}</small>}
+  </div>;
 }
 function CurrentOrderBar({order,pending,codOverride,total}){
   const tr=useTranslation();
@@ -166,7 +180,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const [checks,setChecks]=useState([]);
   const [manualOpen,setManualOpen]=useState(false);
   const [manualReason,setManualReason]=useState("");
-  const busy=fetcher.state!=="idle";
+  const [taking,setTaking]=useState(false);
+  const busy=taking||fetcher.state!=="idle";
   const [raw,setRaw]=useState("");
   const [notice,setNotice]=useState(null);
   const [shipping,setShipping]=useState({carrier:order.carrier,pickupDate:order.pickupDate||today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"});
@@ -187,7 +202,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
-  const canStart=mode==="scan"&&!!employee&&!busy&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
+  const canStart=mode==="scan"&&!!employee&&fetcher.state==="idle"&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
     const timer=setTimeout(()=>sound("prompt",language,1,undefined,activeLine),0);
@@ -311,7 +326,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
 
     <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("PRODUCT CHECK")}</p><strong>{productsComplete?tr("All products verified"):tr("Scan one product at a time")}</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label={tr("Products verified")}/><small>{productsComplete?tr("Product check complete"):(required-verified)+tr(" item(s) left to scan")}</small></div>
     <div className="ps-section-heading"><h3>{tr("Items to pack")}</h3><span>{lines.length}{tr(" product lines")}</span></div>
-    <ScanSequence items={lines} activeId={activeLine?.id} counts={counts} language={language}>
+    <ScanSequence perUnit items={lines} activeId={activeLine?.id} counts={counts} language={language}>
     <div className="ps-items ps-guided-items">{lines.map((line,i)=>{
       const count=counts[line.id]||0;
       const done=count===line.quantity;
@@ -330,6 +345,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
             <button type="submit" disabled={busy||!employee||!!warning||!!notice?.error||manualOpen||!raw.trim()}>{tr("Verify ")}<PsIcon name="arrow" size={17}/></button>
           </form>
           <small>{tr("Scan with your scanner. Enter confirms automatically and advances after the required quantity.")}</small>
+          {task.station&&!order.rework&&!order.test&&!notice?.error&&!manualOpen&&<OrderShelf key={line.id+":"+count} employee={employee} orderId={order.id} line={line} unit={count+1} el={el} busy={busy||!!warning} lock={setTaking} input={input}/>}
           <ProductPackagingGuide key={line.id} line={line} scannerRef={input}/>
           {!notice?.error&&<button type="button" className="ps-secondary ps-manual-trigger" disabled={busy||!!warning} onClick={()=>{setManualOpen(manualOpen?false:"help");setManualReason("");}} aria-expanded={!!manualOpen}>{language==="el"?"Βοήθεια προϊόντος":"Product help"}</button>}
           {manualOpen==="help"&&<ProductHelp key={line.id} line={line} close={()=>setManualOpen(false)} manual={()=>setManualOpen(true)}/>}

@@ -31,9 +31,6 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
 .ps-standalone .ps-rework-row{border-left:4px solid #8456ce}
 .ps-standalone .ps-queue-link:has(.ps-contents){display:grid;grid-template-columns:32px minmax(0,1fr)}
 .ps-contents{grid-column:2/-1;font-size:14px;overflow-wrap:anywhere}
-.ps-contents summary{cursor:pointer;color:#274989;padding:8px 0;font-weight:650;list-style:none}
-.ps-contents summary:before{content:"+ ";font-size:18px}
-.ps-contents[open] summary:before{content:"− "}
 .ps-contents>div{padding:5px 0}
 .ps-voucher-id{font-size:20px;color:#172536;padding:10px 0;overflow-wrap:anywhere}
 .ps-standalone .ps-sticky-order{position:sticky;top:0;z-index:5}
@@ -85,3 +82,7 @@ body:has(.ps-standalone){margin:0;background:#edf1f5}
 .packing-station .po-overview .po-summary-heading time{font-size:14px;color:#516477}
 .packing-station .po-overview h2.po-summary-title{justify-self:start;margin:0;padding:6px 13px;border-radius:8px;font-size:19px;line-height:24px;font-weight:700;letter-spacing:normal;background:#dceaff;color:#183f78}
 .packing-station .po-overview .po-store-pickup h2.po-summary-title{background:#ffeaac;color:#704908}
+.ps-standalone .ps-queue-link .ps-contents {grid-column:1/-1}
+.ps-queue-product {display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:8px;border-top:1px solid #c8d6e5;line-height:1.35}
+.ps-queue-product img {object-fit:contain;background:white;border-radius:6px}
+.packing-station .ps-guided-scan button.ps-shelf-pick {width:100%;background:#e5efff;color:#163f80;border:1px solid #7197d5;min-height:46px}
