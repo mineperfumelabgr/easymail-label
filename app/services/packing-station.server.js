@@ -90,9 +90,18 @@ async function orderTag(admin,id,tag,add){
 }
 
 async function readyToPrint(admin,shop,pending){
-  const {row,labels}=await confirmedShipment(admin,shop,pending);
+  const {row,labels,order}=await confirmedShipment(admin,shop,pending);
+  const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
+  const early=check?.details?.early;
+  if(early){
+    if(row.environment!=="live")throw Error("Live voucher required.");
+    if(order)await finishShipment(admin,row,order,labels);
+    const verified=await confirmedShipment(admin,shop,pending,true);
+    if(verified.row.id!==row.id)throw Error("Shipment changed.");
+  }
   const saved=await db.packingStationPending.updateMany({where:{id:pending.id,shop,state:{in:["issuing","review"]}},data:{state:"label",labels,verified:[],message:null}});
   if(!saved.count)throw new Error("Packing session changed. Reload.");
+  if(early)return {prepared:true};
   try{return {printSession:pending.id,pdf:await labelPdf(row),documentName:"Shipping label"};}
   catch(e){return {error:"Voucher issued. Printing failed: "+e.message+". Reprint the existing label."};}
 }
@@ -211,7 +220,9 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pending=await first();
     if(!pending||pending.orderId!==id||pending.state!=="queued")throw new Error("Only the first assigned order can be completed.");
     const alreadyPacked=acceptsPackedParcel(f,pending,defer);
-    if(!alreadyPacked&&defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
+    const early=defer&&f.get("early")==="yes";
+    if(early&&(pending.id!==f.get("sessionId")||alreadyPacked||pending.voucherChoice||pending.carrier===PICKUP||!/^#?WB-[1-9]\d{0,14}$/.test(pending.orderName)))throw Error("Invalid early shipment.");
+    if(!early&&!alreadyPacked&&defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
     if(pending.carrier===PICKUP){
       if(defer&&String(f.get("pickupBarcode")||"").trim()!==pickupCode(id))throw new Error("Scan the correct pickup label first.");
       if(carrier!==PICKUP)throw new Error("Pickup orders cannot receive a courier voucher.");
@@ -245,6 +256,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const pickupDate=pending.voucherChoice?.mode==="reuse"?(pending.voucherChoice.pickupDate||packingToday()):batchPickupDate(new URLSearchParams({"batchPickupDate":String(f.get("pickupDate")||"")}),id,packingToday());
     const codAmount=mode==="yes"?parseCodAmountOverride(f.get("amount")):null;
     const order=await packingOrder(admin,id);
+    if(early&&(order.name!==pending.orderName||order.test||isCourierTestShop(shop)))throw Error("Verify the live order before shipment.");
     const existing=await shipmentFor(shop,order);
     const choice=pending.voucherChoice;
     if(choice){
@@ -258,8 +270,8 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       throw new Error("Order contents changed. Reload before printing.");
     const checked=alreadyPacked?{manual:[],units:0,scanned:0}:verifyPackingChecks(lines,checks);
     if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload and read them.");
-    if(!alreadyPacked&&Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
-    if(!alreadyPacked&&f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
+    if(!early&&!alreadyPacked&&Number(f.get("samples")||0)!==giftSampleCount(lines))throw new Error("Confirm the required complimentary samples.");
+    if(!early&&!alreadyPacked&&f.get("wishes")!=="yes")throw new Error("Confirm that the handwritten wishes card has been written and added to the parcel.");
     pending.carrier=carrier;pending.pickupDate=pickupDate;
     await db.$transaction(async tx=>{
       const lock=await tx.packingHandoverLock.findFirst({where:{shop,carrier,date:carrier==="ACS"?pickupDate:packingToday(),state:{in:["issuing","review"]}}});
@@ -267,7 +279,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier,pickupDate}});
       if(!claimed.count)throw new Error("Order already being processed. Reload.");
       // Replace the previous attempt only if a failed request was explicitly released and a new session created.
-      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early:false,giftNames:alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!alreadyPacked,pieces})});
+      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,giftNames:early||alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!early&&!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!early&&!alreadyPacked,pieces})});
     },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
@@ -307,14 +319,20 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(intent==="reprint"){
     const {row,labels}=await confirmedShipment(admin,shop,pending);
     if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before printing.");
+    const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
+    if(check?.details?.early&&!check.details.packed){
+      const names=selectedGifts(f,check.details.samples);
+      if(f.get("flyer")!=="yes"||f.get("wishes")!=="yes"||names.length!==check.details.samples||String((await packingOrderSummary(admin,pending.orderId))?.note||"").trim()!==f.get("note"))throw Error("Confirm packing checks before printing.");
+      await db.packingAudit.update({where:{id:check.id},data:{details:{...check.details,packed:true,giftNames:names,notesConfirmed:true,wishesConfirmed:true}}});
+    }
     const pdf=await labelPdf(row);
     await db.packingAudit.create({data:audit(pending,"reprint",{voucher:row.voucher})});
-    return {printSession:pending.id,pdf,documentName:"Shipping label"};
+    return {withQR:!!check?.details?.early&&f.get("combined")==="yes",printSession:pending.id,pdf,documentName:"Shipping label"};
   }
   if(intent==="label"){
     const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
     const requirements=check?.details;
-    if(requirements?.early && (f.get("wishes")!=="yes"||f.get("samples")!==String(requirements.samples)))
+    if(requirements?.early && (!requirements.packed||f.get("wishes")!=="yes"||f.get("samples")!==String(requirements.samples)))
       throw new Error("Finish the packing checklist first.");
     const {row,labels}=await confirmedShipment(admin,shop,pending);
     if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before scanning.");

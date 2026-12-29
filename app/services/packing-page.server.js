@@ -71,7 +71,10 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
   }
   if(pending?.state==="label"&&!task){
     const audit=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
-    if(audit?.details?.early)pending.finishSamples=audit.details.samples;
+    if(audit?.details?.early){
+      pending.finishSamples=audit.details.samples;
+      pending.packed=!!audit.details.packed;
+    }
   }
   return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }

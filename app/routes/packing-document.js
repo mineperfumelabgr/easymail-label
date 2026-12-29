@@ -1,0 +1,21 @@
+import db from "../db.server";
+import {checkOrigin,deviceFor,packingIdentity} from "../services/packing-access.server";
+import {goodsMovement} from "../services/eshop-documents.server";
+
+export async function action({request}){
+  checkOrigin(request);
+  const identity=await packingIdentity(request,await deviceFor(request));
+  const fail=status=>new Response(null,{status,headers:{"Cache-Control":"no-store"}});
+  if(!identity)return fail(401);
+  const {shop,employee}=identity;
+  const sessionId=(await request.formData()).get("sessionId");
+  const row=await db.packingStationPending.findFirst({where:{shop,employeeId:employee.id},orderBy:[{position:"asc"},{createdAt:"asc"}]});
+  if(!row||row.id!==sessionId||row.state!=="label")return fail(409);
+  const check=await db.packingAudit.findFirst({where:{shop,sessionId,action:"product_check"}});
+  if(!check?.details?.early||!check.details.packed)return fail(409);
+  try{
+    const bytes=await goodsMovement({orderName:row.orderName});
+    if(!await db.packingStationPending.findFirst({where:{shop,id:sessionId,employeeId:employee.id,state:"label"}}))return fail(409);
+    return new Response(bytes,{headers:{"Cache-Control":"private, no-store","Content-Type":"application/pdf","X-Content-Type-Options":"nosniff"}});
+  }catch{return fail(503)}
+}

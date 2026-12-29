@@ -1,3 +1,4 @@
+import {fetchQR,sendPair} from "../services/packing-qr";
 import GiftPicker from "./GiftPicker";
 import OrderShelf from "./OrderShelf";
 import ScanSequence from "./ScanSequence";
@@ -26,8 +27,9 @@ function Finish({task}){
   const tr=useTranslation();
   const {done,set,note,samples}=task;
   if(done.note!==note&&note)return <section className="ps-note ps-note-active"><h3>{tr("Order notes")}</h3><p>{note}</p><button onClick={()=>set({note})}>{tr("Confirm notes read & followed")}</button></section>;
-  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><SamplesPhoto/><button onClick={()=>set({samples})}>{tr("Confirm samples added")}</button></section>;
+  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><GiftPicker session={task.session} count={samples} el={task.language==="el"} confirm={giftNames=>set({samples,giftNames})}/></section>;
   if(!done.wishes)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Write the wishes card")}</h3><WishesPhoto/><button onClick={()=>set({wishes:true})}>{tr("Confirm card written & added")}</button></section>;
+  if(!done.flyer)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p><button onClick={()=>set({flyer:true})}>{tr("Package scented & flyer added")}</button></section>;
   return <p>{tr("Close the parcel and apply the shipping label.")}</p>;
 }
 import { useState, useRef, useEffect, useId } from "react";
@@ -206,7 +208,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const activeLine=nextPackingLine(lines,counts);
   const verified=lines.reduce((n,line)=>n+(counts[line.id]||0),0);
   const required=lines.reduce((n,line)=>n+line.quantity,0);
-  const canStart=mode==="scan"&&!!employee&&fetcher.state==="idle"&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
+  const early=task.station&&task.direct&&!order.rework&&!order.pickup&&!order.test&&!order.voucherChoice&&/^#?WB-[1-9]\d{0,14}$/.test(order.name);
+  const canStart=(!early||noteConfirmed)&&mode==="scan"&&!!employee&&fetcher.state==="idle"&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
     const timer=setTimeout(()=>sound("prompt",language,1,undefined,activeLine),0);
@@ -215,7 +218,8 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
   const step=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
-  const stage=choosing?"choose":packed?"shipping":step==="shipping"&&!flyer?"flyer":step;
+
+  const stage=early&&!noteConfirmed?"notes":early&&productsComplete?"prepare":choosing?"choose":packed?"shipping":step==="shipping"&&!flyer?"flyer":step;
   useEffect(()=>{
     if(stage==="choose"||stage==="products"||warning||!employee)return;
     const prompt=stage==="shipping"&&order.pickup?"bag":stage;
@@ -295,6 +299,16 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
       report(tr("Label sent · Attach it to the bag and scan the barcode."));
     }catch(e){report(e.message);sound("error");}finally{sendLabel(false);}
   }
+  const started=useRef(false);
+  function prepare(){
+    if(started.current||busy||warning||!validShipping||stage!=="prepare")return;
+    started.current=true;
+    task.set({note});
+    fetcher.submit({...shipping,intent:"complete",early:"yes",sessionId:task.session,orderId:order.id,employee,note,checks:JSON.stringify(checks)},{method:"post"});
+  }
+  useEffect(()=>{
+    if(!started.current&&stage==="prepare"&&validShipping&&!busy&&!warning)prepare();
+  },[stage,busy,warning,validShipping]);
   function submitPacking(){
     if(!complete||!validShipping||!employee||warning||busy)return;
     if(pickup&&code.trim()!==pickupCode(order.id)){
@@ -316,6 +330,21 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     {notice&&!notice.manual&&<ScanFeedback notice={notice} onConfirm={()=>setNotice(null)}/>}
     {order.pickup&&<div className="ps-pickup-banner"><PsIcon name="box"/> <div><strong>{tr("Store pickup")}</strong><small>{tr("Prepare the shopping bag for collection. No courier label is required.")}</small></div></div>}{warning&&<p role="alert" className="ps-feedback ps-error">{tr(warning)}</p>}
 
+    {(!early||!productsComplete||!validShipping||!!fetcher.data?.error)&&!choosing&&!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
+      <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>{tr("Shipping settings")}</strong><small>{shipping.carrier||tr("Choose courier")} · {shipping.pickupDate} · {codEnabled?tr("COD €")+shipping.amount:tr("No collection")} · {shipping.pieces}{tr(" parcel(s)")}</small></span><span className="ps-touch-expand" aria-hidden="true"></span></summary>
+      <div className="ps-option-grid">
+        <label className="ps-field">{tr("Courier")}<select value={shipping.carrier} onChange={e=>patchShipping("carrier",e.target.value)}><option value="">{tr("Choose courier")}</option><option>ACS</option><option>Geniki</option></select></label>
+        <label className="ps-field">{tr("Pickup date")}<input type="date" min={today} value={shipping.pickupDate} onChange={e=>patchShipping("pickupDate",e.target.value)}/></label>
+        <fieldset className="ps-cod-choice"><legend>{tr("Cash on delivery")}</legend><div className="ps-segmented">{[["auto",tr("Auto")],["yes",tr("Add COD")],["no",tr("No collection")]].map(([value,label])=><button type="button" key={value} aria-pressed={shipping.cod===value} disabled={busy||order.country!=="GR"} className="ps-secondary" onClick={()=>patchShipping("cod",value)}>{label}</button>)}</div><small>{order.country!=="GR"?tr("COD is available for Greece only."):shipping.cod==="auto"?tr("Shopify determines the amount automatically."):shipping.cod==="yes"?tr("Enter the amount to collect below."):tr("No amount will be collected by the courier.")}</small></fieldset>
+        {codEnabled&&<label className="ps-field">{tr("Collect (€)")}<input type="number" inputMode="decimal" min=".01" step=".01" value={shipping.amount} onChange={e=>setShipping(s=>({...s,amount:e.target.value,cod:"yes"}))}/></label>}
+        <TouchStepper label={tr("Parcels")} value={shipping.pieces} min={1} max={5} onChange={v=>patchShipping("pieces",v)} disabled={busy}/>
+        {shipping.carrier==="Geniki"&&<TouchStepper label={tr("Weight (kg)")} value={shipping.weight} min={.01} max={999} step={.1} onChange={v=>patchShipping("weight",v)} disabled={busy}/>}
+      </div>
+      <div className="ps-option-footer"><small>{tr("Overrides apply only to this order.")}</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:order.pickupDate||today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>{tr("Restore defaults")}</button></div>
+    </details>}
+    {early&&!productsComplete&&<p role="status">{el?"Με την τελευταία σάρωση εκδίδεται το voucher και ενημερώνεται το Shopify.":"The last scan creates the voucher and fulfills the order in Shopify."}</p>}
+    {stage==="prepare"&&<section className="ps-manual-step"><strong>{busy?(el?"Δημιουργία αποστολής…":"Creating shipment…"):!validShipping?(el?"Ελέγξτε τις ρυθμίσεις αποστολής":"Check shipping settings"):order.name}</strong>
+    {!busy&&validShipping&&<button type="button" onClick={()=>{started.current=false;prepare()}}>{el?"Δημιουργία αποστολής":"Create shipment"}</button>}</section>}
     {(choosing||packed)&&<section className="ps-parcel-choice" ref={choosing?nextAction:undefined} tabIndex={-1}>
       <h3>{choosing?(el?"Είναι ήδη έτοιμο το δέμα;":"Is the parcel already packed?"):tr("Already packed")}</h3>
       <strong>{order.name} · {order.recipient||order.customerName}</strong>
@@ -326,7 +355,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
         <button type="button" className="ps-secondary" disabled={busy||!!warning||!lines.length} onClick={()=>setMode("scan")}>{el?"Νέα συσκευασία · Σάρωση προϊόντων":"Repack · Scan products"}</button>
       </>}
     </section>}
-    {mode==="scan"&&!productsComplete&&<>
+    {mode==="scan"&&stage==="products"&&!productsComplete&&<>
 
 
     <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("PRODUCT CHECK")}</p><strong>{productsComplete?tr("All products verified"):tr("Scan one product at a time")}</strong></div><strong className={productsComplete?"ps-progress-complete":""}>{verified}<span> / {required}</span></strong></div><progress max={required||1} value={verified} aria-label={tr("Products verified")}/><small>{productsComplete?tr("Product check complete"):(required-verified)+tr(" item(s) left to scan")}</small></div>
@@ -375,18 +404,6 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </section>}
     {complete&&!packed&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
     {!choosing&&order.voucherChoice&&<p className="ps-feedback ps-info" role="status">{order.voucherChoice.mode==="reuse"?<strong>{tr("Reprint voucher")} · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</strong>:<strong>{language==="el"?"Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση.":"A new label will be issued when you press Print."}</strong>}</p>}
-    {!choosing&&!busy&&!order.rework&&!order.pickup&&order.voucherChoice?.mode!=="reuse"&&<details className="ps-options">
-      <summary><span className="ps-summary-icon"><PsIcon name="settings"/></span><span className="ps-summary-text"><strong>{tr("Shipping settings")}</strong><small>{shipping.carrier||tr("Choose courier")} · {shipping.pickupDate} · {codEnabled?tr("COD €")+shipping.amount:tr("No collection")} · {shipping.pieces}{tr(" parcel(s)")}</small></span><span className="ps-touch-expand" aria-hidden="true"></span></summary>
-      <div className="ps-option-grid">
-        <label className="ps-field">{tr("Courier")}<select value={shipping.carrier} onChange={e=>patchShipping("carrier",e.target.value)}><option value="">{tr("Choose courier")}</option><option>ACS</option><option>Geniki</option></select></label>
-        <label className="ps-field">{tr("Pickup date")}<input type="date" min={today} value={shipping.pickupDate} onChange={e=>patchShipping("pickupDate",e.target.value)}/></label>
-        <fieldset className="ps-cod-choice"><legend>{tr("Cash on delivery")}</legend><div className="ps-segmented">{[["auto",tr("Auto")],["yes",tr("Add COD")],["no",tr("No collection")]].map(([value,label])=><button type="button" key={value} aria-pressed={shipping.cod===value} disabled={busy||order.country!=="GR"} className="ps-secondary" onClick={()=>patchShipping("cod",value)}>{label}</button>)}</div><small>{order.country!=="GR"?tr("COD is available for Greece only."):shipping.cod==="auto"?tr("Shopify determines the amount automatically."):shipping.cod==="yes"?tr("Enter the amount to collect below."):tr("No amount will be collected by the courier.")}</small></fieldset>
-        {codEnabled&&<label className="ps-field">{tr("Collect (€)")}<input type="number" inputMode="decimal" min=".01" step=".01" value={shipping.amount} onChange={e=>setShipping(s=>({...s,amount:e.target.value,cod:"yes"}))}/></label>}
-        <TouchStepper label={tr("Parcels")} value={shipping.pieces} min={1} max={5} onChange={v=>patchShipping("pieces",v)} disabled={busy}/>
-        {shipping.carrier==="Geniki"&&<TouchStepper label={tr("Weight (kg)")} value={shipping.weight} min={.01} max={999} step={.1} onChange={v=>patchShipping("weight",v)} disabled={busy}/>}
-      </div>
-      <div className="ps-option-footer"><small>{tr("Overrides apply only to this order.")}</small><button type="button" className="ps-secondary" onClick={()=>setShipping({carrier:order.carrier,pickupDate:order.pickupDate||today,cod:"auto",amount:Number.isFinite(order.cod.amount)?order.cod.amount.toFixed(2):"",weight:"1",pieces:"1"})}>{tr("Restore defaults")}</button></div>
-    </details>}
     {complete&&pickup&&<section className="ps-scan-card" ref={nextAction}>
       <h3>{tr("Verify store pickup · ")}{order.name}</h3>
       <p role="status">{tr(pickupStatus)}</p>
@@ -399,7 +416,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     {complete&&!pickup&&<div ref={nextAction} tabIndex={-1} className="ps-actionbar ps-packing-actions">
       <button className="ps-primary ps-print-wide" data-reopened={reopened || undefined} type="button" disabled={busy||!employee||!!warning||!validShipping} onClick={submitPacking}>
         <PsIcon name="print"/>{busy?tr("Please wait…"):order.pickup?tr("Ready for pickup"):order.voucherChoice?.mode==="reuse"?tr("Reprint voucher"):order.voucherChoice?tr("Print new label"):tr("Print voucher")}</button></div>}
-    <div className="ps-minor-actions" hidden={sending}>{!choosing&&<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{if(reopened)setMode("choose");stopScanVoice();change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setGiftNames([]);setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{reopened?(el?"Αλλαγή επιλογής":"Change choice"):tr(" Reset scans")}</button>}<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
+    <div className="ps-minor-actions" hidden={sending||(early&&productsComplete)}>{!choosing&&<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{if(reopened)setMode("choose");stopScanVoice();change("");setFlyer(false);setCounts({});setChecks([]);setManualOpen(false);setManualReason("");setGiftNames([]);setConfirmedSamples(0);setWishesConfirmed(false);setAcknowledgedNote(null);setRaw("");setNotice(null);input.current?.focus();}}><PsIcon name="refresh" size={17}/>{reopened?(el?"Αλλαγή επιλογής":"Change choice"):tr(" Reset scans")}</button>}<button type="button" className="ps-secondary" disabled={busy||sending} onClick={()=>{input.current?.blur();setSkipOpen(true);}} aria-haspopup="dialog">{tr("Skip order ")}<PsIcon name="skip" size={17}/></button></div>
     <dialog ref={skipDialog} className="ps-skip-dialog" aria-label={tr("Skip order")} onCancel={e=>{e.preventDefault();if(!busy)setSkipOpen(false);}} onClick={e=>{if(e.target===e.currentTarget&&!busy)setSkipOpen(false);}}>
       <section className="ps-skip-modal"><div className="ps-section-heading"><h3>{tr("Skip ")}{order.name}?</h3><button type="button" className="ps-secondary ps-modal-close" aria-label={tr("Close dialog")} disabled={busy} onClick={()=>setSkipOpen(false)}>×</button></div><p>{tr("This order stays in the unfulfilled queue. ")}{order.rework?tr("The existing voucher stays linked."):order.pickup?tr("The customer will not be notified."):tr("No voucher will be created.")}</p>{(verified>0||confirmedSamples>0||wishesConfirmed)&&<p role="alert">{tr("Remove the packed items from the packing area before continuing. Checks will be reset.")}</p>}{fetcher.data?.error&&<p role="alert" className="ps-feedback ps-error">{tr(fetcher.data.error)}</p>}<div className="ps-actions"><button type="button" className="ps-secondary" autoFocus disabled={busy} onClick={()=>setSkipOpen(false)}>{tr("Cancel")}</button><button type="button" disabled={busy} onClick={onSkip}>{busy?tr("Skipping…"):tr("Confirm skip & continue")}</button></div></section>
     </dialog>
@@ -420,23 +437,27 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   const serverError=result!==dismissed&&/wrong shipping label|this label was already verified/i.test(result?.error||"")?result.error:null;
   const scanError=rejected||serverError;
   const remaining=labels.filter(n=>!verified.includes(n));
-  const ready=pending.finishSamples==null||task.ready;
+  const early=pending.finishSamples!=null;
+  const el=task.language==="el";
+  const packed=early&&pending.packed&&(!task.note||task.done.note===task.note);
+  const ready=!early||packed||task.ready;
+  const scanReady=ready&&(!early||["sent","continue"].includes(task.qr)||verified.length>0);
   useEffect(()=>{
-    if(ready&&!busy&&!printing&&!scanError&&pending.state==="label")input.current?.focus();
-  },[ready,busy,printing,scanError,pending.state,verified.length]);
+    if(scanReady&&!busy&&!printing&&!scanError&&pending.state==="label")input.current?.focus();
+  },[scanReady,busy,printing,scanError,pending.state,verified.length]);
   const spokenPrompt=useRef(null);
-  const prompt=ready?"label":task.note&&task.done.note!==task.note?"notes":
-    task.samples&&task.done.samples!==task.samples?"samples":"wishes";
+  const prompt=scanReady?"label":ready?"shipping":task.note&&task.done.note!==task.note?"notes":
+    task.samples&&task.done.samples!==task.samples?"samples":!task.done.wishes?"wishes":"flyer";
   useEffect(()=>{
     const key=[pending.id,task.language,prompt].join(":");
-    if(pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
+    if(printing||pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
     if(prompt==="label"&&(barcode||verified.length||pending.carrier==="Pickup"))return;
     const timer=setTimeout(()=>{spokenPrompt.current=key;announceStep(task.language,prompt,task.samples)},prompt==="label"?7500:35);
     return ()=>clearTimeout(timer);
-  },[pending.id,pending.state,task.language,prompt,task.samples,scanError,busy,!!barcode,verified.length,pending.carrier]);
+  },[printing,pending.id,pending.state,task.language,prompt,task.samples,scanError,busy,!!barcode,verified.length,pending.carrier]);
   useEffect(()=>stopScanVoice,[]);
   function send(intent){
-    if(busy||scanError)return;
+    if(busy||printing||scanError)return;
     if(intent==="label"){
       const check=scanLabel(labels,verified,barcode);
       if(check.error){
@@ -447,7 +468,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
         return;
       }
     }
-    fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan":"reworkPrint"):intent,reworkId:pending.rework||"",employee,note:task.done.note||"",samples:String(task.done.samples||0),wishes:task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
+    fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan" :"reworkPrint"):intent==="combined"?"reprint":intent,reworkId:pending.rework||"",employee,combined:intent==="combined"?"yes":"no",giftNames:JSON.stringify(task.done.giftNames||[]),flyer:task.done.flyer?"yes":"no",note:task.done.note||"",samples:String(packed?task.samples:task.done.samples||0),wishes:packed||task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
   if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>{tr("Store pickup · Review")}</strong></div><p>{pending.message||tr("Checking the Ready for pickup status.")}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{tr(result.error)}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check pickup status")}</button><small>{tr("No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.")}</small></section>;
@@ -465,20 +486,29 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
     {result?.error&&!/wrong shipping label|this label was already verified/i.test(result.error)&&<p className="ps-feedback ps-error" role="alert">{tr(result.error)}</p>}
     {result?.warnings?.length>0&&<p role="status">{tr(result.warnings.join(" · "))}</p>}
     {pending.state==="label"?<>
-      <div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/>{tr(" Scan all labels to complete the order")}</div>
+      {scanReady&&<div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/>{tr(" Scan all labels to complete the order")}</div>}
       {!direct&&result?.pdf&&<ShippingLabelPrint result={result} standalone={standalone} onPrintEnd={()=>input.current?.focus()}/>}
-      {!ready?<Finish task={task}/>:<>
+      {early&&ready&&<div style={{display:"grid",gap:12}}>
+        {!task.qr&&!verified.length&&<button disabled={busy||printing} onClick={()=>send("combined")}>{el?"Εκτύπωση ετικέτας courier και QR":"Print shipping label & QR code"}</button>}
+        {(task.qr==="error"||!direct&&pending.packed&&!task.qr)&&<div role="alert" className="ps-feedback ps-error">
+          {pending.orderName} · {el?"Ελέγξτε το QR στο eShopServices και τον εκτυπωτή.":"QR unavailable or printing uncertain. Check eShopServices and the printer."}
+          <p><a href="https://mineperfumelab.eshopservices.gr/manager/" target="_blank" rel="noopener noreferrer">{el?"Άνοιγμα eShopServices":"Open eShopServices"}</a></p>
+          <button disabled={printing} onClick={task.skipQR}>{el?"Συνέχεια":"Continue"}</button>
+        </div>}
+        {pending.packed&&<button className="ps-secondary" disabled={busy||printing} onClick={task.retryQR}>{el?"Επανεκτύπωση μόνο QR":"Retry QR only"}</button>}
+      </div>}
+      {!ready?<Finish task={task}/>:scanReady&&<>
       <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("FINAL CHECK")}</p><strong>{tr("Shipping labels verified")}</strong></div><strong>{verified.length}<span> / {labels.length}</span></strong></div><progress max={labels.length||1} value={verified.length}/></div>
       <p>{tr("Apply the correct label to the package and scan its barcode. Verify every parcel before continuing.")}</p>
       <ul className="ps-label-list">{labels.map(n=><li key={n} className={verified.includes(n)?"ps-label-verified":""}><PsIcon name={verified.includes(n)?"check":"scan"} size={19}/><span>{n}</span><small>{verified.includes(n)?tr("Verified"):tr("Awaiting scan")}</small></li>)}</ul>
       <div className="ps-scan-card"><div className="ps-scan-title"><div className="ps-scan-icon"><PsIcon name="scan" size={24}/></div><div><h3>{tr("Scan applied label")}</h3><p>{tr("The next order opens after verification.")}</p></div></div><form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(barcode.trim())send("label");}}>
-        <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} inputMode="none" disabled={busy||!!scanError} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
+        <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} inputMode="none" disabled={busy||printing||!!scanError} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
       </form></div></>}
-      <button type="button" className="ps-secondary ps-print-wide ps-rework-print" disabled={busy||printing} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
+      <button type="button" className="ps-secondary ps-print-wide ps-rework-print" disabled={busy||printing||!ready||early&&!pending.packed} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
 
     </>:<>
       <p className="ps-feedback" role="status">{pending.state==="issuing"?tr("Shipment request in progress or awaiting recovery."):pending.message||tr("Review the existing courier request.")}</p>
-      <button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check existing shipment & print")}</button>
+      <button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check existing shipment")}</button>
       <button type="button" className="ps-secondary" disabled={busy} onClick={()=>send("release")}>{tr("Return to queue if no voucher/request exists")}</button>
       {standalone?<small>{tr("Ask your administrator to review this shipment in Shopify Daily Labels.")}</small>:<Link to="/app">{tr("Review in Daily Labels")}</Link>}
       <small>{tr("Do not generate another voucher for this package while its status is uncertain.")}</small>
@@ -571,10 +601,26 @@ export default function PackingStation({standalone=false}){
   const [dismissed,dismiss]=useState(null);
   const work=useWork(session,!!fetcher.data?.completed&&dismissed!==fetcher.data,lines);
   const language=useStationLanguage();
-  const task={reportProgress:counts=>report({session,counts}),work,language,session,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes};
+  const task={reportProgress:counts=>report({session,counts}),work,language,session,station:standalone,done,note,samples,set:patch=>update({...done,...patch,session}),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes&&done.flyer};
   const [direct,enable]=useState(false);
+  task.direct=direct;
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
   const [printing,mark]=useState(false),[status,show]=useState("");
+  const [qrState,setQR]=useState({});
+  task.qr=qrState.session===session?qrState.value:null;
+  task.skipQR=()=>setQR({session,value:"continue"});
+  async function printQR(){
+    const el=language==="el";
+    try{
+      const pdf=await fetchQR(session,i=>show((el?"Ανάκτηση QR ":"Retrieving QR ")+i+"/3"));
+      announceStep(language,"qr");
+      show(el?"Εκτύπωση QR…":"Printing shipping QR…");
+      await printShippingPdf(pdf,{...printerSettings(),compression:"raw"},()=>{});
+      setQR({session,value:"sent"});
+      show(el?"Εστάλη το QR":"QR sent to printer");
+    }catch{show("");setQR({session,value:"error"});}
+  }
+  task.retryQR=async()=>{if(printing)return;mark(true);try{await printQR()}finally{mark(false)}};
   function cancelTask(order,cancelMode){
     setChosen(list=>list.filter(id=>id!==order.id));
     fetcher.submit({intent:"reworkCancel",stage:order.cancelStage,reworkId:order.rework,scope:own.length?"assigned":"queue",voucher:order.voucher,confirmed:"yes",cancelMode},{method:"post"});
@@ -594,7 +640,9 @@ export default function PackingStation({standalone=false}){
     (async()=>{
       await warmPrinter();
       if(!printerInfo().connected)throw new Error(tr("Connect printer above, then reprint this label."));
-      await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · ")));
+      if(result.withQR)announceStep(language,"courierPrint");
+      await sendPair(()=>printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · "))),result.withQR?printQR:null);
+      if(result.withQR)return;
       if(result.printOnly)fetcher.submit({intent:"reworkSent",reworkId:result.reworkId},{method:"post"});
       else show(tr("Label sent · Check the printed barcode"));
     })().catch(e=>{sound("error");show(e.message);if(result.reworkId)fetcher.submit({intent:"reworkError",reworkId:result.reworkId},{method:"post"})}).finally(()=>mark(false));
@@ -648,7 +696,7 @@ export default function PackingStation({standalone=false}){
     {own.length>0&&<CurrentOrderBar key={JSON.stringify([selected?.id||pending?.orderId,selected?.note||""])} order={selected} pending={pending} codOverride={pending?null:codOverride} total={own.length}/>}
     {own.length>0?<div className="ps-layout">
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>{tr("My queue")}</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length}{tr(" remaining · processed in order")}</p>{own.map((o,i)=><div className={"ps-queue-link "+(o.carrier==="Pickup"?"ps-queue-pickup":"")} aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{o.carrier==="Pickup"?tr("Store pickup"):o.carrier+" · "+(o.pickupDate||today)} · {i===0?tr("In progress"):tr("Queued")}</span></div>{standalone&&(i===0&&active&&lines.reduce((n,x)=>n+x.quantity,0)>1?<ScanSequence panelOnly perUnit items={lines} activeId={active.id} counts={scanned} language={language}/>:<QueueItems row={o} current={i===0?lines:null}/>)}</div>)}
-      {!pending&&<><button type="button" className="ps-secondary" disabled={busy} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
+      {!pending&&<><button type="button" className="ps-secondary" disabled={busy||!!lines.length&&!active} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
       </aside>
       <div style={{minWidth:0}}>{selected?.rework&&<CancelRework key={selected.rework} order={selected} disabled={busy||printing} onConfirm={cancelTask}/>}{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{selected?.review?<p role="alert" className="ps-feedback ps-error">{tr(selected.waiting?"Cancelling…":"Check cancellation in Daily Labels. Do not use this label.")}</p>:showReworkPrint||choose?<section className="ps-panel ps-work-panel">
         <p className="ps-eyebrow">{tr(({replace:"Replacement voucher",reprint:"Reprint voucher",create:"Shipping label",return:"Return coupon",choice:"New shipment"})[selected.workflow])}</p>
