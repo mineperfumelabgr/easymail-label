@@ -1,3 +1,4 @@
+import {reviewOwner,moveReview} from "./packing-review";
 import {confirmPickup,pickupStatusQuery,acceptedPickupReview,assertPickupAccepted} from "./pickup-confirmation";
 import {selectedGifts,packedGifts} from "./gift-profile";
 import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
@@ -115,7 +116,9 @@ async function readyToPrint(admin,shop,pending){
 export async function packingQueue(admin,shop,employeeId){
   const employee=employeeId?await db.employee.findFirst({where:{shop,id:employeeId},select:{id:true,name:true}}):null;
   const assigned=await db.packingStationPending.findMany({where:{shop},orderBy:[{position:"asc"},{createdAt:"asc"}]});
-  return {employee,assigned,own:employee?assigned.filter(r=>r.employeeId===employee.id):[]};
+  const reviews=employee?assigned.filter(r=>r.employeeId===reviewOwner(employee.id))
+    .map(({id,orderName,carrier})=>({id,orderName,carrier})):[];
+  return {employee,assigned,reviews,own:employee?assigned.filter(r=>r.employeeId===employee.id):[]};
 }
 
 export async function packingOrderSummary(admin,id){
@@ -131,6 +134,13 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   const first=()=>db.packingStationPending.findFirst({where:{shop,employeeId},orderBy:[{position:"asc"},{createdAt:"asc"}]});
   if(intent!=="releaseBatch"&&(await first())?.message==="ADMIN_REWORK")throw new Error("Finish the active rework first.");
   const audit=(pending,action,details={})=>({shop,employeeId,employeeName:employee.name,sessionId:["reprint","skip","release"].includes(action)?null:pending?.id||null,orderId:pending?.orderId||null,orderName:pending?.orderName||null,action,carrier:pending?.carrier||null,pickupDate:pending?.pickupDate||null,details});
+  if(intent==="parkReview"||intent==="resumeReview"){
+    if(!defer)throw Error("Packing Station only.");
+    const sessionId=String(f.get("sessionId")||"");
+    const progress=JSON.parse(String(f.get("progress")||"{}"));
+    return db.$transaction(tx=>moveReview(tx,shop,employeeId,sessionId,intent==="resumeReview",progress),
+      {isolationLevel:"Serializable"});
+  }
   if(intent==="assign"){
     const ids=[...new Set(f.getAll("orderIds").map(String))];
     if(!ids.length||ids.length>50||ids.some(id=>!/^gid:\/\/shopify\/Order\/\d+$/.test(id)))throw new Error("Select between 1 and 50 orders.");

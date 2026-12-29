@@ -75,7 +75,8 @@ export async function loadPackingPage(request,admin,shop,lockedEmployeeId=null) 
       pending.packingItems=audit.details.packingItems||[];
       if(pending.state==="label")pending.finishSamples=audit.details.samples;
       pending.packed=!!audit.details.packed;
+      pending.reviewProgress=audit.details.reviewProgress;
     }
   }
-  return {orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
+  return {reviews:lockedEmployeeId?reservations.reviews:[],orders,selected,lines,warning,employees,country,carrier,today,pending,own:reservations.own,assigned:(lockedEmployeeId?reservations.own:reservations.assigned).map(r=>({orderId:r.orderId,orderName:r.orderName,employeeId:r.employeeId,state:r.state})),employee:reservations.employee,next:queue.data.orders.pageInfo.hasNextPage?queue.data.orders.pageInfo.endCursor:null,after:p.get("after")};
 }

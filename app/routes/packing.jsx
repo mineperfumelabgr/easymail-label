@@ -112,7 +112,7 @@ export async function action({request}){
   }
   const rework=["reworkCancel","reworkClaim","reworkRelease","reworkPrint","reworkScan","reworkSent","reworkError"].includes(intent);
   const operation=["closeDay","acsGenerate","acsPrintList","genikiFinalize","historyReprint","voucherCopy","voucherCancel"].includes(intent);
-  if(!operation&&!rework&&!["assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
+  if(!operation&&!rework&&!["parkReview","resumeReview","assign","skip","releaseBatch","complete","recover","release","reprint","label"].includes(intent))return reply({error:"Action not allowed."},400);
   // Never trust an operator or shop supplied by a tablet.
   form.set("employee",identity.employee.id);
   try{
