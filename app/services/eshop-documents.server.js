@@ -3,8 +3,9 @@ import {PDFDocument} from "pdf-lib";
 const base="https://mineperfumelab.eshopservices.gr/manager/";
 const limit=8*1024*1024;
 
-export async function goodsMovement({orderName,resolveOrder}, request=fetch, env=process.env){
-  if(!orderName || typeof resolveOrder!=="function") throw Error("missing_mapping");
+export async function goodsMovement({orderName}, request=fetch, env=process.env){
+  const match=typeof orderName==="string" && /^#?WB-([1-9][0-9]{0,14})$/.exec(orderName);
+  if(!match) throw Error("invalid_order_name");
   const {ESHOP_SYSTEM:system,ESHOP_USERNAME:user,ESHOP_PASSWORD:password}=env;
   if(!system||!user||!password) throw Error("missing_configuration");
   const signal=AbortSignal.timeout(20000);
@@ -25,10 +26,7 @@ export async function goodsMovement({orderName,resolveOrder}, request=fetch, env
   const login=await send("login.php",new URLSearchParams({pass1:system,pass2:user,pass3:password}));
   await login.body?.cancel();
   if(![200,302,303].includes(login.status)||!jar.has("PHPSESSID"))throw Error("login_failed");
-  const rows=await resolveOrder(orderName,send);
-  const matches=rows.filter(r=>r.orderName===orderName);
-  if(matches.length!==1||!/^[1-9]\d{0,14}$/.test(String(matches[0].id)))throw Error("ambiguous_order");
-  const res=await send("goods_movement_label.php?ord_id="+matches[0].id);
+  const res=await send("goods_movement_label.php?ord_id="+match[1]);
   if(res.status!==200||res.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/pdf"||!res.body){
     await res.body?.cancel();
     throw Error("document_unavailable");
