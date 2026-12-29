@@ -654,6 +654,21 @@ export default function PackingStation({standalone=false}){
     (async()=>{
       await warmPrinter();
       if(!printerInfo().connected)throw new Error(tr("Connect printer above, then reprint this label."));
+      if(result.withQR&&pending?.carrier==="ACS"&&pending.id===session){
+        const el=language==="el";
+        let combinedQR;
+        try{
+          combinedQR=await fetchQR(session,i=>show((el?"Ανάκτηση QR ":"Retrieving QR ")+i+"/3"));
+        }catch{
+          // Never retry a printer write. Keep the existing voucher usable.
+          setQR({session,value:"error"});
+        }
+        announceStep(language,"courierPrint");
+        await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},show,{combinedQR});
+        if(combinedQR)setQR({session,value:"sent"});
+        show(combinedQR?(el?"Εστάλησαν ετικέτα και QR":"Courier label and QR sent"):(el?"Εστάλη μόνο η ετικέτα":"Only the courier label was sent"));
+        return;
+      }
       if(result.withQR)announceStep(language,"courierPrint");
       await sendPair(()=>printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · "))),result.withQR?printQR:null);
       if(result.withQR)return;

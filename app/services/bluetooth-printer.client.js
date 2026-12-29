@@ -1,3 +1,4 @@
+import {combinedFace} from "./combined-face.js";
 import {PRODUCT_PAPER,productFit,MAX_BATCH} from "./product-labels.js";
 import {pickupCode} from "./packing-metrics";
 import {joinBytes} from "./thermal-label.js";
@@ -94,6 +95,35 @@ async function pdfLibrary(){
   if(!pdfjsPromise)pdfjsPromise=import("pdfjs-dist/legacy/build/pdf.mjs").then(lib=>{lib.GlobalWorkerOptions.workerSrc=workerUrl;return lib;});
   try{return await pdfjsPromise;}catch(e){pdfjsPromise=null;throw e;}
 }
+async function renderSource(pdfjs,encoded,isQr){
+  const task=pdfjs.getDocument({data:Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),isEvalSupported:false,useSystemFonts:true,standardFontDataUrl:"/pdf-render-assets/v6.5.438/standard_fonts/"});
+  try{
+    const pdf=await task.promise;
+    if(pdf.numPages!==1)return null;
+    const page=await pdf.getPage(1),base=page.getViewport({scale:1});
+    if(Math.abs(base.width-(isQr?283.46:479))>2||Math.abs(base.height-(isQr?425.2:284))>2)return null;
+    const viewport=page.getViewport({scale:4});
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+    await page.render({canvas,viewport,background:"#fff",intent:"print"}).promise;
+    return canvas;
+  }finally{await task.destroy()}
+}
+async function combinedJobs(label,qr,settings,onProgress){
+  const pdfjs=await pdfLibrary();
+  const acs=await renderSource(pdfjs,label,false);
+  const fiscal=acs&&await renderSource(pdfjs,qr,true);
+  const out=document.createElement("canvas");
+  const width=out.width=dotsFor(100,settings.dpi),height=out.height=dotsFor(170,settings.dpi);
+  try{
+    if(acs&&fiscal&&combinedFace(acs,fiscal,out,width/100)){
+      const rgba=out.getContext("2d").getImageData(0,0,width,height).data;
+      return [labelCommands({rgba,width,height,dpi:settings.dpi,flip:settings.flip,compression:settings.compression||"raw"})];
+    }
+  }finally{for(const canvas of [acs,fiscal,out])if(canvas)canvas.width=canvas.height=0}
+  // Preserve all pages when document geometry changes.
+  return [...await rasterCommands(label,settings,onProgress),...await rasterCommands(qr,settings,onProgress)];
+}
 async function rasterCommands(pdfBase64,settings,onProgress,product=false,preview=null){
   const pdfjs=await pdfLibrary();
   const bytes=product?new Uint8Array(pdfBase64):Uint8Array.from(atob(pdfBase64),c=>c.charCodeAt(0));
@@ -139,7 +169,7 @@ async function prepareProducts(products,settings,onProgress){
   }
   return jobs;
 }
-export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null,products=null}={}){
+export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null,products=null,combinedQR=null}={}){
   const roll=products?"90 × 210":"100 × 170";
   if(typeof window!=="undefined"&&localRead("mine.label.roll")!==roll&&(products||localRead("mine.label.roll"))){
     const message=document.querySelector(".stationLocale")?.lang==="el"?"Επιβεβαίωσε το ρολό":"Confirm label roll";
@@ -155,7 +185,7 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
     await connectPrinter({path});
     onProgress?.(products?"Preparing product labels…":pickup?"Preparing pickup label…":"Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=products?await prepareProducts(products,settings,onProgress):pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=combinedQR?await combinedJobs(pdfBase64,combinedQR,settings,onProgress):products?await prepareProducts(products,settings,onProgress):pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;
