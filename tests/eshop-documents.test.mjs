@@ -5,16 +5,16 @@ import {goodsMovement} from "../app/services/eshop-documents.server.js";
 const doc=await PDFDocument.create();doc.addPage();
 const bytes=await doc.save();
 
-function run(orderName,body=bytes,type="application/pdf"){
- return goodsMovement({orderName},async(url,init)=>{
+function run(orderName,body=bytes,type="application/pdf",resolveRows=async reference=>[{reference,id:987}]){
+ return goodsMovement({orderName,resolveRows},async(url,init)=>{
    if(url.pathname.endsWith("/manager/"))return new Response("",{headers:{"set-cookie":"PHPSESSID=test; HttpOnly"}});
    assert.equal(init.headers.Cookie,"PHPSESSID=test");
    if(url.pathname.endsWith("login.php"))return new Response(null,{status:302});
-   assert.equal(url.href,"https://mineperfumelab.eshopservices.gr/manager/goods_movement_label.php?ord_id="+orderName.split("-")[1]);
+   assert.equal(url.href,"https://mineperfumelab.eshopservices.gr/manager/goods_movement_label.php?ord_id=987");
    return new Response(body,{headers:{"content-type":type}});
  },{ESHOP_SYSTEM:"a",ESHOP_USERNAME:"b",ESHOP_PASSWORD:"c"});
 }
-test("WB numbers resolve to the original PDF with or without #",async()=>{
+test("Independent manager IDs resolve to the original PDF with or without #",async()=>{
  for(const name of ["WB-3392","#WB-3392","#WB-5644"])assert.deepEqual(await run(name),Buffer.from(bytes));
 });
 test("reject malformed or non-web references before authentication",async()=>{
@@ -23,4 +23,32 @@ test("reject malformed or non-web references before authentication",async()=>{
 test("login page and corrupt PDF blocked",async()=>{
  await assert.rejects(run("#WB-3392","login","text/html"),/document_unavailable/);
  await assert.rejects(run("#WB-3392","broken"),/invalid_pdf/);
+});
+
+test("no fallback to Shopify digits or ambiguous rows",async()=>{
+ await assert.rejects(goodsMovement({orderName:"#WB-123"}),/mapping_unavailable/);
+ const row={reference:"WB-123",id:987};
+ for(const rows of [[],[row,row],[{...row,reference:"WB-1234"}],[{...row,id:-1}]]){
+   await assert.rejects(run("#WB-123",bytes,"application/pdf",async()=>rows),/ambiguous_mapping/);
+ }
+});
+import {managerRows} from "../app/services/eshop-documents.server.js";
+const anchor=id=>'<a href="goods_movement_label.php?ord_id='+id+'">PDF</a>';
+const read=(rows,header="<th>#</th><th>ID</th><th>Μέσω</th><th>PDF</th>")=>managerRows("WB-5637",async()=>new Response("<table><tr>"+header+"</tr>"+rows+"</table>",{headers:{"Content-Type":"text/html"}}));
+const row=(source,id,action="")=>"<tr><td>1</td><td>"+id+"</td><td>"+source+"</td><td>"+action+"</td></tr>";
+const source="MinePerfumeLab<br><small>#5637</small>";
+const expected=[{reference:"WB-5637",id:3397}];
+test("Shopify WB maps via Μέσω to independent ID even without href",async()=>{
+ assert.deepEqual(await read(row(source,3397)+row("MinePerfumeLab #5621",3392)),expected);
+ assert.deepEqual(await read(row(source,3397,anchor(3397))),expected);
+});
+test("reject unrelated store, notes and numeric prefix",async()=>{
+ for(const value of ["MinePerfumeLab #56370","Other #5637","MinePerfumeLab #5621"])assert.deepEqual(await read(row(value,3392,source)),[]);
+});
+test("conflicting link or absent ID blocked",async()=>{
+ await assert.rejects(read(row(source,3397,anchor(3392))));
+ await assert.rejects(read(row(source,"")));
+});
+test("reordered columns and uppercase heading",async()=>{
+ assert.deepEqual(await read("<tr><td>"+source+"</td><td>3397</td></tr>","<th>ΜΕΣΩ</th><th>ID</th>"),expected);
 });

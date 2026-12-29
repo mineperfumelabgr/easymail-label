@@ -240,14 +240,14 @@
 .packing-station .ps-manual-head>div:last-child{min-width:0;flex:1}
 .packing-station .ps-manual-head p:not(.ps-eyebrow){color:#596777;font-size:13px;margin-top:3px}
 .packing-station .ps-manual-icon{display:grid;place-items:center;width:45px;height:45px;flex-shrink:0;border-radius:9px;background:#e4e9f1;color:#4e617b}
-.packing-station .ps-manual-active{background:#f0eefa;border:2px solid #8e79bd}
-.packing-station .ps-manual-active .ps-manual-icon{background:#e1d8f6;color:#5e438f}
-.packing-station .ps-manual-active button:not(:disabled){background:#5e438f;border-color:#5e438f}
+.packing-station .ps-manual-active{background:#eef5ff;border:2px solid #87afe2}
+.packing-station .ps-manual-active .ps-manual-icon{background:#dcecff;color:#174d94}
+.packing-station .ps-manual-active button:not(:disabled){background:#1555a5;border-color:#1555a5;color:#fff}
 .packing-station .ps-manual-done{background:#eaf6ee;border-color:#88bda0}
 .packing-station .ps-manual-done .ps-manual-icon{background:#d7eddf;color:#17683b}
 .packing-station .ps-manual-step button{justify-self:stretch}
 .packing-station .ps-wishes-name{display:grid;gap:4px;padding:12px;background:#fff;border:1px solid #d5dde5;border-radius:9px}
-.packing-station .ps-wishes.ps-manual-active .ps-wishes-name{border-color:#b4a1db}
+.packing-station .ps-wishes.ps-manual-active .ps-wishes-name{border-color:#87afe2}
 @media(max-width:720px){
  .packing-station .ps-customer-identity{padding:10px;margin-top:8px}
  .packing-station .ps-current-head{flex-wrap:wrap}
@@ -589,3 +589,8 @@
   .packing-station .po-operations-header .ps-session-name strong { font-size: 15px; }
   .packing-station .po-operations-header button.ps-lock { font-size: 12px; padding: 8px; max-width: 32vw; }
 }
+
+.packing-station .ps-manual-active button.ps-secondary:not(:disabled){background:#33587f;color:white;border-color:#33587f}
+.packing-station .ps-parcel-prints{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.packing-station .ps-parcel-prints button:not(:disabled){background:#1555a5;color:#fff;border-color:#1555a5}
+.packing-station .ps-parcel-prints button.ps-secondary:not(:disabled){background:white;color:#174d94;border:1px solid #6f9bcf}

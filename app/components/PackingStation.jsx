@@ -1,3 +1,4 @@
+import ParcelPrintActions from "./ParcelPrintActions";
 import {fetchQR,sendPair} from "../services/packing-qr";
 import GiftPicker from "./GiftPicker";
 import OrderShelf from "./OrderShelf";
@@ -27,10 +28,23 @@ function Finish({task}){
   const tr=useTranslation();
   const {done,set,note,samples}=task;
   if(done.note!==note&&note)return <section className="ps-note ps-note-active"><h3>{tr("Order notes")}</h3><p>{note}</p><button onClick={()=>set({note})}>{tr("Confirm notes read & followed")}</button></section>;
-  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><GiftPicker session={task.session} count={samples} el={task.language==="el"} confirm={giftNames=>set({samples,giftNames})}/></section>;
-  if(!done.wishes)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Write the wishes card")}</h3><WishesPhoto/><button onClick={()=>set({wishes:true})}>{tr("Confirm card written & added")}</button></section>;
-  if(!done.flyer)return <section className="ps-manual-step ps-manual-active"><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p><button onClick={()=>set({flyer:true})}>{tr("Package scented & flyer added")}</button></section>;
-  return <p>{tr("Close the parcel and apply the shipping label.")}</p>;
+  if(!done.wishes)return <section className="ps-manual-step ps-wishes ps-manual-active">
+      <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{tr("NEXT ACTION")}</p><h3>{tr("Write the wishes card")}</h3><p>{tr("Use the customer name in the top bar. Write the personal message and place the card inside the ")}{tr("parcel")}.</p></div></div>
+      <WishesPhoto/>
+      <button type="button" onClick={()=>set({wishes:true})}>{tr("Confirm wishes card written & added")}</button>
+    </section>;
+  if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active">
+    <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{tr("NEXT ACTION")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div>
+    <SamplesPhoto/>
+    <GiftPicker session={task.session} count={samples} el={task.language==="el"} confirm={giftNames=>set({samples,giftNames})}/>
+  </section>;
+  if(!done.flyer)return <section className="ps-manual-step ps-manual-active">
+      <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p></div></div>
+      <img src="/packing-guide/mine-flyer-mist.webp" alt={tr("Scent the package")+" · "+tr("Add the MINE story flyer.")}
+        width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 40%",borderRadius:12}}/>
+    <button type="button" onClick={()=>set({flyer:true})}>{tr("Package scented & flyer added")}</button>
+  </section>;
+  return null;
 }
 import { useState, useRef, useEffect, useId } from "react";
 import { Form, Link, useLoaderData, useNavigate, useFetcher } from "react-router";
@@ -217,7 +231,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   },[canStart,language,order.id,activeLine?.id]);
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
-  const step=packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
+  const step=productsComplete&&noteConfirmed&&!wishesConfirmed?"wishes":packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
 
   const stage=early&&!noteConfirmed?"notes":early&&productsComplete?"prepare":choosing?"choose":packed?"shipping":step==="shipping"&&!flyer?"flyer":step;
   useEffect(()=>{
@@ -390,7 +404,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </ScanSequence>
     {notice?.manual&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
     {stage==="notes"&&note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note ps-note-final "+(noteConfirmed?"ps-note-confirmed":stage==="notes"?"ps-note-active":"")} aria-label={tr("Order notes")}><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?tr("Order notes · Confirmed"):stage==="notes"?tr("NEXT ACTION · Follow order notes"):tr("Order notes · Check after products")}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy||!!warning||(!noteConfirmed&&stage!=="notes")} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?tr("✓ Notes read & followed"):tr("Confirm notes read & followed")}</button></section>}
-    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div>{task.station&&!order.rework&&!order.test?<GiftPicker session={task.session} count={samples} el={el} blocked={busy||!!warning} confirm={names=>{setGiftNames(names);setConfirmedSamples(samples)}}/>:<><SamplesPhoto/><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></>}</section>}
+    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div>{task.station&&!order.rework&&!order.test?<><SamplesPhoto/><GiftPicker session={task.session} count={samples} el={el} blocked={busy||!!warning} confirm={names=>{setGiftNames(names);setConfirmedSamples(samples)}}/></>:<><SamplesPhoto/><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></>}</section>}
 {stage==="wishes"&&    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Handwritten wishes card")}>
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{wishesConfirmed?tr("COMPLETED"):stage==="wishes"?tr("NEXT ACTION"):tr("REQUIRED FOR EVERY ORDER")}</p><h3>{tr("Write the wishes card")}</h3><p>{tr("Use the customer name in the top bar. Write the personal message and place the card inside the ")}{order.pickup?tr("shopping bag"):tr("parcel")}.</p></div></div>
       <WishesPhoto/>
@@ -447,7 +461,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   },[scanReady,busy,printing,scanError,pending.state,verified.length]);
   const spokenPrompt=useRef(null);
   const prompt=scanReady?"label":ready?"shipping":task.note&&task.done.note!==task.note?"notes":
-    task.samples&&task.done.samples!==task.samples?"samples":!task.done.wishes?"wishes":"flyer";
+    !task.done.wishes?"wishes":task.samples&&task.done.samples!==task.samples?"samples":"flyer";
   useEffect(()=>{
     const key=[pending.id,task.language,prompt].join(":");
     if(printing||pending.state!=="label"||scanError||busy||spokenPrompt.current===key)return;
@@ -489,13 +503,13 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       {scanReady&&<div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/>{tr(" Scan all labels to complete the order")}</div>}
       {!direct&&result?.pdf&&<ShippingLabelPrint result={result} standalone={standalone} onPrintEnd={()=>input.current?.focus()}/>}
       {early&&ready&&<div style={{display:"grid",gap:12}}>
-        {!task.qr&&!verified.length&&<button disabled={busy||printing} onClick={()=>send("combined")}>{el?"Εκτύπωση ετικέτας courier και QR":"Print shipping label & QR code"}</button>}
+        <ParcelPrintActions attempted={!!pending.packed||verified.length>0} el={el} disabled={busy||printing} send={send} retryQR={task.retryQR}/>
         {(task.qr==="error"||!direct&&pending.packed&&!task.qr)&&<div role="alert" className="ps-feedback ps-error">
           {pending.orderName} · {el?"Ελέγξτε το QR στο eShopServices και τον εκτυπωτή.":"QR unavailable or printing uncertain. Check eShopServices and the printer."}
-          <p><a href="https://mineperfumelab.eshopservices.gr/manager/" target="_blank" rel="noopener noreferrer">{el?"Άνοιγμα eShopServices":"Open eShopServices"}</a></p>
+          <p><a href="https://mineperfumelab.eshopservices.gr/manager/orders.php" target="_blank" rel="noopener noreferrer">{el?"Άνοιγμα eShopServices":"Open eShopServices"}</a></p>
           <button disabled={printing} onClick={task.skipQR}>{el?"Συνέχεια":"Continue"}</button>
         </div>}
-        {pending.packed&&<button className="ps-secondary" disabled={busy||printing} onClick={task.retryQR}>{el?"Επανεκτύπωση μόνο QR":"Retry QR only"}</button>}
+
       </div>}
       {!ready?<Finish task={task}/>:scanReady&&<>
       <div className="ps-progress-card"><div className="ps-progress-heading"><div><p className="ps-eyebrow">{tr("FINAL CHECK")}</p><strong>{tr("Shipping labels verified")}</strong></div><strong>{verified.length}<span> / {labels.length}</span></strong></div><progress max={labels.length||1} value={verified.length}/></div>
@@ -504,7 +518,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       <div className="ps-scan-card"><div className="ps-scan-title"><div className="ps-scan-icon"><PsIcon name="scan" size={24}/></div><div><h3>{tr("Scan applied label")}</h3><p>{tr("The next order opens after verification.")}</p></div></div><form className="ps-scanner" onSubmit={e=>{e.preventDefault();if(barcode.trim())send("label");}}>
         <label className="ps-field">{tr("Shipping label barcode")}<input ref={input} value={barcode} onChange={e=>setBarcode(e.target.value)} inputMode="none" disabled={busy||printing||!!scanError} autoComplete="off" placeholder={tr("Scan applied label")}/></label><button disabled={busy||!barcode.trim()}>{tr("Verify label ")}<PsIcon name="arrow" size={17}/></button>
       </form></div></>}
-      <button type="button" className="ps-secondary ps-print-wide ps-rework-print" disabled={busy||printing||!ready||early&&!pending.packed} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>
+      {!early&&<button type="button" className="ps-secondary ps-print-wide ps-rework-print" disabled={busy||printing||!ready||early&&!pending.packed} onClick={()=>send("reprint")}><PsIcon name="print"/>{tr(" Reprint voucher")}</button>}
 
     </>:<>
       <p className="ps-feedback" role="status">{pending.state==="issuing"?tr("Shipment request in progress or awaiting recovery."):pending.message||tr("Review the existing courier request.")}</p>

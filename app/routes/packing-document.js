@@ -1,6 +1,6 @@
 import db from "../db.server";
 import {checkOrigin,deviceFor,packingIdentity} from "../services/packing-access.server";
-import {goodsMovement} from "../services/eshop-documents.server";
+import {goodsMovement,managerRows} from "../services/eshop-documents.server";
 
 export async function action({request}){
   checkOrigin(request);
@@ -14,8 +14,9 @@ export async function action({request}){
   const check=await db.packingAudit.findFirst({where:{shop,sessionId,action:"product_check"}});
   if(!check?.details?.early||!check.details.packed)return fail(409);
   try{
-    const bytes=await goodsMovement({orderName:row.orderName});
+    const bytes=await goodsMovement({orderName:row.orderName,resolveRows:managerRows});
     if(!await db.packingStationPending.findFirst({where:{shop,id:sessionId,employeeId:employee.id,state:"label"}}))return fail(409);
     return new Response(bytes,{headers:{"Cache-Control":"private, no-store","Content-Type":"application/pdf","X-Content-Type-Options":"nosniff"}});
   }catch{return fail(503)}
 }
+
