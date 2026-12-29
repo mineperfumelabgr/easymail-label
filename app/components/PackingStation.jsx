@@ -1,3 +1,4 @@
+import {canPark} from "../services/packing-review";
 import ParcelPrintActions from "./ParcelPrintActions";
 import {useParcelPreview} from "./useParcelPreview";
 import {fetchQR} from "../services/packing-qr";
@@ -551,7 +552,16 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
     fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan" :"reworkPrint"):intent==="combined"?"reprint":intent,reworkId:pending.rework||"",employee,prepared:intent==="combined"&&preview.jobs?"yes":"no",combined:intent==="combined"?"yes":"no",giftNames:JSON.stringify(task.done.giftNames||[]),flyer:task.done.flyer?"yes":"no",note:task.done.note||"",samples:String(packed?task.samples:task.done.samples||0),wishes:packed||task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
-  if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>{tr("Store pickup · Review")}</strong></div><p>{pending.message||tr("Checking the Ready for pickup status.")}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{tr(result.error)}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check pickup status")}</button><small>{tr("No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.")}</small></section>;
+  const park=standalone&&!pending.rework&&canPark(pending)&&
+    <button type="button" className="ps-secondary" disabled={busy||printing||!!scanError}
+      onClick={()=>{
+        const question=el?"Βάλε την παραγγελία χωριστά και συνέχισε. Θα τη βρεις στα «Για έλεγχο».":"Set this order aside and continue? Find it under Needs review.";
+        if(!window.confirm(pending.orderName+" · "+question))return;
+        stopScanVoice();
+        fetcher.submit({intent:"parkReview",sessionId:pending.id,
+          progress:JSON.stringify({...task.done,qr:task.qr})},{method:"post"});
+      }}>{el?"Προσωρινή παράλειψη":"Skip temporarily"}</button>;
+  if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>{tr("Store pickup · Review")}</strong></div><p>{pending.message||tr("Checking the Ready for pickup status.")}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{tr(result.error)}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check pickup status")}</button>{park}<small>{tr("No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.")}</small></section>;
   return <section className={early?"ps-inline-label":"ps-panel ps-work-panel ps-label-panel"} aria-label={tr("Verify shipping label")}>
     {scanError&&<ScanFeedback notice={{
       error:true,
@@ -607,6 +617,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
       {standalone?<small>{tr("Ask your administrator to review this shipment in Shopify Daily Labels.")}</small>:<Link to="/app">{tr("Review in Daily Labels")}</Link>}
       <small>{tr("Do not generate another voucher for this package while its status is uncertain.")}</small>
     </>}
+    {park}
   </section>;
 }
 
@@ -637,7 +648,7 @@ function CancelRework({order,disabled,onConfirm}){
 
 export default function PackingStation({standalone=false}){
   const tr=useTranslation();
-  const {orders,selected,lines,warning,employees,country,carrier,next,after,today,pending,own,assigned,employee}=useLoaderData();
+  const {reviews=[],orders,selected,lines,warning,employees,country,carrier,next,after,today,pending,own,assigned,employee}=useLoaderData();
   const fetcher=useFetcher();
   const [filtersOpen,setFiltersOpen]=useState(false);
   const [chosen,setChosen]=useState([]);
@@ -689,13 +700,13 @@ export default function PackingStation({standalone=false}){
   const [progress,report]=useState({});
   const scanned=progress.session===session?progress.counts:{};
   const active=standalone&&lines?.length?nextPackingLine(lines,scanned):null;
-  const done=finished.session===session?finished:{};
+  const done=finished.session===session?finished:(pending?.reviewProgress||{});
   const samples=pending?.finishSamples??giftSampleCount(lines);
   const note=String(selected?.note||"").trim();
   const [dismissed,dismiss]=useState(null);
   const work=useWork(session,!!fetcher.data?.completed&&dismissed!==fetcher.data,lines);
   const language=useStationLanguage();
-  const task={reportProgress:counts=>report({session,counts}),work,language,session,station:standalone,done,note,samples,set:patch=>update(old=>({...(old.session===session?old:{}),...patch,session})),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes&&done.flyer};
+  const task={reportProgress:counts=>report({session,counts}),work,language,session,station:standalone,done,note,samples,set:patch=>update(old=>({...(old.session===session?old:done),...patch,session})),ready:(!note||done.note===note)&&(!samples||done.samples===samples)&&done.wishes&&done.flyer};
   const finishing=pending?pending.finishSamples!=null:done.finishing&&(busy||!fetcher.data?.error)&&!warning;
   const [direct,enable]=useState(false);
   task.direct=direct;
@@ -704,7 +715,7 @@ export default function PackingStation({standalone=false}){
   task.preview=useParcelPreview(pending,direct,task.started);
   const [printing,mark]=useState(false),[status,show]=useState("");
   const [qrState,setQR]=useState({});
-  task.qr=qrState.session===session?qrState.value:null;
+  task.qr=qrState.session===session?qrState.value:pending?.reviewProgress?.qr||null;
   task.skipQR=()=>setQR({session,value:"continue"});
   async function printQR(){
     const el=language==="el";
@@ -769,7 +780,7 @@ export default function PackingStation({standalone=false}){
   useEffect(()=>{
     if(!standalone)return;
     const frame=requestAnimationFrame(()=>{
-      const target=document.querySelector(session?".ps-sticky-order":".ps-selection-panel");
+      const target=document.querySelector(session?".ps-sticky-order":".ps-review-list, .ps-selection-panel");
       if(session){
         const work=document.querySelector(".ps-layout .ps-work-panel");
         if(work)window.scrollBy(0,work.getBoundingClientRect().top-(target?.offsetHeight||0)-12);
@@ -778,8 +789,20 @@ export default function PackingStation({standalone=false}){
     return ()=>cancelAnimationFrame(frame);
   },[standalone,session,carrier,country,after,dismissed,pending?.state]);
   const result=fetcher.data;
+  const el=language==="el";
+  const reviewList=standalone&&reviews.length>0&&<section className="ps-review-list" style={{padding:14,background:"#fff6da",color:"#493811",borderRadius:12,display:"grid",gap:10}}>
+    <strong>{el?"Για έλεγχο":"Needs review"} · {reviews.length}</strong>
+    {reviews.map(row=><div key={row.id} style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+      <span>{row.orderName} · {row.carrier==="Pickup"?tr("Store pickup"):row.carrier}</span>
+      {!own.length&&<button type="button" className="ps-secondary" disabled={busy||printing} onClick={()=>{
+        setChosen([]);
+        fetcher.submit({intent:"resumeReview",sessionId:row.id},{method:"post"});
+      }}>{el?"Συνέχεια":"Resume"}</button>}
+    </div>)}
+    {!!own.length&&<small>{el?"Συνέχεια μετά την ενεργή λίστα.":"Resume after the active queue."}</small>}
+  </section>;
   if(result?.completed&&dismissed!==result){
-    const more=own.some(o=>o.orderId!==result.orderId);
+    const more=own.some(o=>o.orderId!==result.orderId)||reviews.length>0;
     return <main className="packing-station ps-standalone"><div role="dialog" aria-modal="true" className="ps-panel" style={{textAlign:"center",padding:36,maxWidth:480,margin:"15vh auto"}}>
       <div style={{fontSize:52,color:"#187446"}}>✓</div><h2 style={{color:"#187446"}}>{result.pickupReady?tr("Ready for pickup"):tr("Order completed!")}</h2>
       <p>{result.orderName}</p><button type="button" disabled={busy} onClick={()=>{dismiss(result);if(!more&&standalone)navigate("/packing");}}>{more?tr("Continue to next order"):standalone?tr("Back to dashboard"):tr("Back to orders")}</button>
@@ -797,12 +820,14 @@ export default function PackingStation({standalone=false}){
         {standalone&&<button type="submit" form="ps-lock-session" disabled={busy||printing}>{language==="el"?"Αλλαγή χρήστη":"Switch user"}</button>}
       </div>
     </div>
+    {!own.length&&reviewList}
     {result?.cancelled&&<p className="ps-feedback ps-info" role="status">{result.orderName} · {tr(result.voided?"Rework and voucher cancelled":"Rework removed")} · {result.voucher} {result.warning} {result.review&&tr("Check cancellation in Daily Labels. Do not use this label.")}</p>}
     {fetcher.data?.released&&!own.length&&<p className="ps-feedback ps-success" role="status">{fetcher.data.releasedCount??tr("All remaining")}{tr(" orders returned to the unfulfilled queue.")}</p>}
     {fetcher.data?.completed&&!pending&&!fetcher.data?.printOnly&&<p className="ps-feedback ps-success" role="status">{fetcher.data.pickupReady?tr("Order ready for pickup. Customer notified by Shopify."):tr("Shipping label verified. Package completed.")}</p>}
     {own.length>0&&<CurrentOrderBar session={standalone?session:null} language={language} key={JSON.stringify([session,selected?.id||pending?.orderId,selected?.note||""])} order={selected} pending={pending} codOverride={pending?null:codOverride} total={own.length}/>}
     {own.length>0?<div className="ps-layout">
       <aside className="ps-panel ps-queue"><div className="ps-section-heading"><h3>{tr("My queue")}</h3><PsIcon name="list"/></div><h2>{employee.name}</h2><p>{own.length}{tr(" remaining · processed in order")}</p>{own.map((o,i)=><div className={"ps-queue-link "+(o.carrier==="Pickup"?"ps-queue-pickup":"")} aria-current={i===0?"page":undefined} key={o.id}><span className="ps-queue-index">{i+1}</span><div><strong>{o.orderName} {o.message==="ADMIN_REWORK"&&<ReworkBadge/>}</strong><span>{o.carrier==="Pickup"?tr("Store pickup"):o.carrier+" · "+(o.pickupDate||today)} · {i===0?tr("In progress"):tr("Queued")}</span></div>{standalone&&(i===0&&active&&lines.reduce((n,x)=>n+x.quantity,0)>1?<ScanSequence panelOnly perUnit items={lines} activeId={active.id} counts={scanned} language={language}/>:<QueueItems row={o} current={i===0?(pending?.packingItems?.length?pending.packingItems:lines):null}/>)}</div>)}
+      {reviewList}
       {!pending&&<><button type="button" className="ps-secondary" disabled={busy||!!lines.length&&!active} onClick={()=>setReleaseOpen(v=>!v)}>{tr("Release remaining orders")}</button>{releaseOpen&&<div className="ps-skip"><small>{tr("Clear the packing area first. All remaining orders will return to the unfulfilled list.")}</small><button type="button" disabled={busy} onClick={releaseBatch}>{tr("Confirm release")}</button></div>}</>}{fetcher.data?.error&&fetcher.formData?.get("intent")==="releaseBatch"&&<p className="ps-feedback ps-error" role="alert">{tr(fetcher.data.error)}</p>}
       </aside>
       <div style={{minWidth:0}}>{selected?.rework&&<CancelRework key={selected.rework} order={selected} disabled={busy||printing} onConfirm={cancelTask}/>}{status&&<p className="ps-feedback ps-info" role="status">{tr(status)}</p>}{selected?.review?<p role="alert" className="ps-feedback ps-error">{tr(selected.waiting?"Cancelling…":"Check cancellation in Daily Labels. Do not use this label.")}</p>:showReworkPrint||choose?<section className="ps-panel ps-work-panel">
