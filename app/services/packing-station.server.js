@@ -1,3 +1,4 @@
+import {selectedGifts} from "./gift-profile";
 import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
 import db from "../db.server";
@@ -197,9 +198,10 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   }
   async function finishPickup(pending){
     await db.$transaction(async tx=>{
+      const saved=await tx.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
       const deleted=await tx.packingStationPending.deleteMany({where:{shop,id:pending.id,employeeId,carrier:PICKUP,state:{in:["issuing","review"]}}});
       if(!deleted.count)throw new Error("Pickup session changed. Refresh.");
-      await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),pickup:true,assignedAt:pending.createdAt.toISOString()})});
+      await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),giftNames:saved?.details?.giftNames||[],pickup:true,assignedAt:pending.createdAt.toISOString()})});
     });
     return {completed:true,orderName:pending.orderName,pickupReady:true,orderId:pending.orderId};
   }
@@ -224,7 +226,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued",carrier:PICKUP},data:{state:"issuing",pickupDate:null}});
         if(!claimed.count)throw new Error("Pickup already being processed.");
-        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
+        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,giftNames:selectedGifts(f,giftSampleCount(lines)),samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
       });
       try{
         // Shopify sends the native Ready for Pickup notification. Never create a fulfillment or voucher here.
@@ -265,7 +267,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier,pickupDate}});
       if(!claimed.count)throw new Error("Order already being processed. Reload.");
       // Replace the previous attempt only if a failed request was explicitly released and a new session created.
-      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early:false,alreadyPacked,notesConfirmed:!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!alreadyPacked,pieces})});
+      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early:false,giftNames:alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!alreadyPacked,pieces})});
     },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
@@ -330,7 +332,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const deleted=await tx.packingStationPending.deleteMany({where});
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
-        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),alreadyPacked:!!requirements?.alreadyPacked,notesConfirmed:!requirements?.alreadyPacked,wishesConfirmed:!requirements?.alreadyPacked,samples:requirements?.samples,shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
+        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),alreadyPacked:!!requirements?.alreadyPacked,notesConfirmed:!requirements?.alreadyPacked,wishesConfirmed:!requirements?.alreadyPacked,samples:requirements?.samples,giftNames:requirements?.giftNames||[],shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
       });
       return {completed:true,carrier:pending.carrier,orderName:pending.orderName,orderId:pending.orderId};
     }

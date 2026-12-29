@@ -1,7 +1,7 @@
 import {useEffect, useRef} from "react";
 import "../styles/scan-sequence.css";
 
-export default function ScanSequence({items, activeId, counts, language, perUnit, children}) {
+export default function ScanSequence({items, activeId, counts, language, perUnit, panelOnly, disabled, children}) {
   const list = useRef(null);
   const el = language === "el";
   if (perUnit) {
@@ -19,16 +19,16 @@ export default function ScanSequence({items, activeId, counts, language, perUnit
   const index = items.findIndex(item => item.id === activeId);
   const show = items.length > 1 && index >= 0;
   useEffect(() => {
-    const rail = list.current;
+    const rail = panelOnly?list.current?.closest(".ps-queue"):list.current;
     if (!rail) return;
     const current = rail.querySelector('[aria-current="step"]');
     if (!current) return;
     // Scroll only the list, never the document or the scanner input.
     const top = current.getBoundingClientRect().top - rail.getBoundingClientRect().top;
-    rail.scrollTop += top;
-  }, [activeId,index,show]);
-  if (!show) return children;
-  return <div className="scan-sequence">
+    if (!panelOnly || top < 0 || top + current.offsetHeight > rail.clientHeight) rail.scrollTop += top;
+  }, [activeId,index,show,panelOnly]);
+  if (disabled || !show) return children;
+  const panel = (
     <aside className="scan-sequence-panel" aria-label={el?"Σειρά προϊόντων":"Product sequence"}>
       <div className="scan-sequence-title">
         <strong>{el?"Προϊόντα":"Products"}</strong>
@@ -50,7 +50,9 @@ export default function ScanSequence({items, activeId, counts, language, perUnit
           </li>;
         })}
       </ol>
-    </aside>
+    </aside>);
+  if(panelOnly)return panel;
+  return <div className="scan-sequence">{panel}
     <div className="scan-sequence-work">{children}</div>
   </div>;
 }
