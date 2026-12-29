@@ -1,12 +1,4 @@
-.packing-station .ps-layout:has(.scan-sequence) {
-  grid-template-columns: minmax(0, 1fr);
-}
-.packing-station .ps-layout:has(.scan-sequence) > .ps-queue {
-  order: 2;
-  max-height: 240px;
-  overflow: auto;
-}
-.scan-sequence {
+ .scan-sequence {
   display: grid;
   grid-template-columns: clamp(200px, 30%, 310px) minmax(0, 1fr);
   align-items: start;
@@ -80,4 +72,18 @@
   .scan-sequence {grid-template-columns:minmax(0,1fr)}
   .scan-sequence-panel {position:static}
   .scan-sequence-panel ol {max-height:168px}
+}
+
+
+.packing-station.ps-standalone .ps-layout > .ps-queue {
+ position:sticky;top:96px;max-height:calc(100dvh - 112px);overflow-y:auto;overscroll-behavior:contain;
+}
+.ps-standalone .ps-queue-link:has(.scan-sequence-panel){display:grid;grid-template-columns:32px minmax(0,1fr)}
+.ps-queue-link .scan-sequence-panel{grid-column:1/-1;position:static;color:#172536;min-width:0}
+.ps-queue-link .scan-sequence-panel ol{overflow:visible;max-height:none}
+@media(min-width:700px){
+ .ps-standalone .ps-layout:has(>.ps-queue){grid-template-columns:clamp(230px,30%,320px) minmax(0,1fr)}
+}
+@media(max-width:699px){
+ .packing-station.ps-standalone .ps-layout > .ps-queue{position:static;max-height:32dvh}
 }

@@ -1,6 +1,6 @@
 import RetailStock, {useRetailBadge} from "./RetailSwitch";
 import ProductLabels from "./ProductLabels";
-import {useTranslation} from "../components/Language";
+import {useStationLanguage,useTranslation} from "../components/Language";
 import {useEffect,useState,useRef} from "react";
 import {Form,Link,useFetcher,useLoaderData} from "react-router";
 import {printShippingPdf,printerSettings,warmPrinter,printerInfo} from "../services/bluetooth-printer.client";
@@ -171,6 +171,7 @@ export default function PackingOperations(){
 
 function A4Print({number,date}){
   const tr=useTranslation();
+  const el=useStationLanguage()==="el";
   const href="/packing-acs-list?"+new URLSearchParams({number,date});
   const [android,setAndroid]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   useEffect(()=>setAndroid(/Android/i.test(navigator.userAgent)),[]);
@@ -185,8 +186,9 @@ function A4Print({number,date}){
     window.location.href="intent://print?key="+key+"#Intent;scheme=minebrother;package=gr.mineperfumelab.brother;S.browser_fallback_url="+encodeURIComponent(new URL(href,location.origin).href)+";end";
   }
   return <div style={{textAlign:"right"}}>
-    {android&&<button type="button" disabled={busy} onClick={send} style={{background:"#172536",color:"white",borderRadius:8,padding:"12px 16px",fontWeight:650}}>{busy?tr("Sending…"):tr("Print A4")}</button>}
+    {android&&<button type="button" disabled={busy} onClick={send} style={{background:"#172536",color:"white",borderRadius:8,padding:"12px 16px",fontWeight:650}}>{busy?tr("Sending…"):(el?"Επανάληψη εκτύπωσης A4":"Retry printing A4")}</button>}
     <a target="_blank" rel="noopener" style={{marginLeft:14}} aria-label={"ACS PDF "+number} href={href}>{android?"PDF":tr("Print A4")}</a>
+    {android&&<small style={{display:"block",marginTop:6}}>{el?"Ελέγξτε πρώτα αν εκτυπώθηκε. Η επανεκτύπωση δεν επαναλαμβάνει το κλείσιμο.":"Check the printer first. Reprinting this list will not repeat handover."}</small>}
     {error&&<p role="alert">{tr(error)}</p>}
   </div>;
 }

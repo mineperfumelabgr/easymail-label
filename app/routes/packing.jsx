@@ -1,3 +1,4 @@
+import {giftProfile} from "../services/gift-profile.server";
 import {loadGreekVoice,prepareStationVoice,welcomeStation,unlockStationAudio} from "../services/station-feedback";
 import RetailSettings from "../components/RetailSettings";
 import "../styles/retail.css";
@@ -37,6 +38,11 @@ export async function loader({request}){
   try{
     const admin=await packingAdmin(identity);
     const p=new URL(request.url).searchParams;
+    if(p.has("gifts")){
+      const session=p.get("gifts");
+      try{return data(await giftProfile(admin,identity,session),{headers:noStoreHeaders()});}
+      catch{return data({session,unavailable:true},{headers:noStoreHeaders()});}
+    }
     if(p.has("queueItems")){try{
       const row=await db.packingStationPending.findFirst({where:{shop:identity.shop,employeeId:identity.employee.id,id:String(p.get("queueItems"))}});
       if(!row)return data({error:"Order no longer assigned."},{headers:noStoreHeaders()});

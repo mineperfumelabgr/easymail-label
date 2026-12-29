@@ -29,3 +29,8 @@ test("classic order expands identical units and follows the second scan",()=>{
  assert.match(html,/✓.*1 \/ 2.*Corium.*Τώρα.*2 \/ 2.*Corium/);
  assert.equal(html.match(/<img /g).length,2);
 });
+test("queue mode renders only the active product panel",()=>{
+ const html=renderToStaticMarkup(h(mod.exports.default,{panelOnly:true,perUnit:true,items,counts:{0:1},activeId:0,language:"el"}));
+ assert.match(html,/Τώρα.*2 \/ 2.*Corium/);
+ assert.doesNotMatch(html,/scan-sequence-work/);
+});
