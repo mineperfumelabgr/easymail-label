@@ -5,16 +5,16 @@ import {goodsMovement} from "../app/services/eshop-documents.server.js";
 const doc=await PDFDocument.create();doc.addPage();
 const bytes=await doc.save();
 
-function run(orderName,body=bytes,type="application/pdf"){
- return goodsMovement({orderName},async(url,init)=>{
+function run(orderName,body=bytes,type="application/pdf",resolveRows=async reference=>[{reference,id:987}]){
+ return goodsMovement({orderName,resolveRows},async(url,init)=>{
    if(url.pathname.endsWith("/manager/"))return new Response("",{headers:{"set-cookie":"PHPSESSID=test; HttpOnly"}});
    assert.equal(init.headers.Cookie,"PHPSESSID=test");
    if(url.pathname.endsWith("login.php"))return new Response(null,{status:302});
-   assert.equal(url.href,"https://mineperfumelab.eshopservices.gr/manager/goods_movement_label.php?ord_id="+orderName.split("-")[1]);
+   assert.equal(url.href,"https://mineperfumelab.eshopservices.gr/manager/goods_movement_label.php?ord_id=987");
    return new Response(body,{headers:{"content-type":type}});
  },{ESHOP_SYSTEM:"a",ESHOP_USERNAME:"b",ESHOP_PASSWORD:"c"});
 }
-test("WB numbers resolve to the original PDF with or without #",async()=>{
+test("Independent manager IDs resolve to the original PDF with or without #",async()=>{
  for(const name of ["WB-3392","#WB-3392","#WB-5644"])assert.deepEqual(await run(name),Buffer.from(bytes));
 });
 test("reject malformed or non-web references before authentication",async()=>{
@@ -23,4 +23,12 @@ test("reject malformed or non-web references before authentication",async()=>{
 test("login page and corrupt PDF blocked",async()=>{
  await assert.rejects(run("#WB-3392","login","text/html"),/document_unavailable/);
  await assert.rejects(run("#WB-3392","broken"),/invalid_pdf/);
+});
+
+test("no fallback to Shopify digits or ambiguous rows",async()=>{
+ await assert.rejects(goodsMovement({orderName:"#WB-123"}),/mapping_unavailable/);
+ const row={reference:"WB-123",id:987};
+ for(const rows of [[],[row,row],[{...row,reference:"WB-1234"}],[{...row,id:-1}]]){
+   await assert.rejects(run("#WB-123",bytes,"application/pdf",async()=>rows),/ambiguous_mapping/);
+ }
 });
