@@ -61,23 +61,42 @@ export async function managerRows(reference,send){
   }
   const html=Buffer.concat(chunks).toString().replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ");
   const rows=[];
-  for(const [,body] of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
-    if(/<tr\b/i.test(body))continue;
-    const visible=body.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ");
-    const refs=new Set(visible.match(/(?<![\w-])WB-[0-9]+(?![\w-])/g)||[]);
-    if(!refs.has(reference))continue;
-    if(refs.size!==1)throw Error("ambiguous_mapping");
-    const ids=new Set();
-    for(const [,quote,href] of body.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)){
-      const url=new URL(href.replaceAll("&amp;","&"),base);
-      if(url.origin+url.pathname!==base+"goods_movement_label.php")continue;
-      for(const id of url.searchParams.getAll("ord_id")){
-        if(!/^[1-9]\d{0,14}$/.test(id))throw Error("invalid_document_id");
-        ids.add(Number(id));
+  const visibleText=cell=>cell.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ")
+    .replace(/&#(x[\da-f]+|\d+);/gi,(_,n)=>String.fromCodePoint(n[0].toLowerCase()==="x"?parseInt(n.slice(1),16):Number(n))).trim();
+  const header=cell=>visibleText(cell).normalize("NFD").replace(/\p{M}/gu,"").toUpperCase().replace(/\s+/g," ").trim();
+  for(const [,table] of html.matchAll(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table\s*>/gi)){
+    let via=-1,width=0;
+    for(const [,body] of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
+      const cells=Array.from(body.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi),m=>m[2]);
+      if(/<(?:td|th)\b[^>]*\b(?:colspan|rowspan)\s*=\s*["']?(?!1\b)\d/i.test(body)){
+        if(via>=0)throw Error("unsupported_table");
+        continue;
       }
+      const headings=cells.map(header);
+      if(headings.includes("ΜΕΣΩ")){
+        if(headings.indexOf("ΜΕΣΩ")!==headings.lastIndexOf("ΜΕΣΩ"))throw Error("ambiguous_header");
+        via=headings.indexOf("ΜΕΣΩ");
+        width=cells.length;
+        continue;
+      }
+      if(via<0||cells.length!==width)continue;
+      const visible=visibleText(cells[via]);
+      const refs=new Set(visible.match(/(?<![\p{L}\p{N}_-])WB-[0-9]+(?![\p{L}\p{N}_-])/gu)||[]);
+      if(!refs.has(reference))continue;
+      if(refs.size!==1)throw Error("ambiguous_mapping");
+      const ids=new Set();
+      for(const [, ,href] of body.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)){
+        if(!href.includes("goods_movement_label.php"))continue;
+        const url=new URL(href.replaceAll("&amp;","&"),base);
+        if(url.origin+url.pathname!==base+"goods_movement_label.php")continue;
+        for(const id of url.searchParams.getAll("ord_id")){
+          if(!/^[1-9]\d{0,14}$/.test(id))throw Error("invalid_document_id");
+          ids.add(Number(id));
+        }
+      }
+      if(ids.size!==1)throw Error("ambiguous_mapping");
+      rows.push({reference,id:[...ids][0]});
     }
-    if(ids.size!==1)throw Error("ambiguous_mapping");
-    rows.push({reference,id:[...ids][0]});
   }
   return rows;
 }

@@ -34,13 +34,23 @@ test("no fallback to Shopify digits or ambiguous rows",async()=>{
 });
 import {managerRows} from "../app/services/eshop-documents.server.js";
 const anchor=id=>'<a href="goods_movement_label.php?ord_id='+id+'">PDF</a>';
-const read=html=>managerRows("WB-123",async()=>new Response(html,{headers:{"Content-Type":"text/html"}}));
+const read=(html,heading="Μέσω")=>managerRows("WB-123",async()=>new Response("<table><tr><th>"+heading+"</th><th>PDF</th></tr>"+html+"</table>",{headers:{"Content-Type":"text/html"}}));
 test("manager lookup only accepts the corresponding row",async()=>{
  const html='<tr><td>WB-1234</td><td>'+anchor(111)+'</td></tr><tr><td>#WB-123</td><td>'+anchor(987)+'</td></tr>';
  assert.deepEqual(await read(html),[{reference:"WB-123",id:987}]);
  assert.deepEqual(await read("<script>"+html+"</script>"),[]);
 });
 test("reject links from adjacent rows and conflicting IDs",async()=>{
- await assert.rejects(read("<tr>WB-123</tr><tr>"+anchor(111)+"</tr>"));
- await assert.rejects(read("<tr>WB-123"+anchor(111)+anchor(222)+"</tr>"));
+ await assert.rejects(read("<tr><td>WB-123</td><td></td></tr><tr><td>Other</td><td>"+anchor(111)+"</td></tr>"));
+ await assert.rejects(read("<tr><td>WB-123</td><td>"+anchor(111)+anchor(222)+"</td></tr>"));
+});
+test("only Μέσω qualifies, even when a note contains the desired order",async()=>{
+ const row="<tr><td>WB-444</td><td>WB-123 "+anchor(111)+"</td></tr>";
+ assert.deepEqual(await read(row),[]);
+ assert.deepEqual(await read(row.replace("444","123"),"Notes"),[]);
+});
+test("column moves, Greek accents and Shopify prefix",async()=>{
+ const row="<tr><td>"+anchor(888)+"</td><td>Shopify <b>#WB-123</b></td></tr>";
+ const result=await managerRows("WB-123",async()=>new Response("<table><tr><th>PDF</th><th>ΜΕΣΩ</th></tr>"+row+"</table>",{headers:{"Content-Type":"text/html"}}));
+ assert.deepEqual(result,[{reference:"WB-123",id:888}]);
 });
