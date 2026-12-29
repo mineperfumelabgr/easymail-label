@@ -34,23 +34,21 @@ test("no fallback to Shopify digits or ambiguous rows",async()=>{
 });
 import {managerRows} from "../app/services/eshop-documents.server.js";
 const anchor=id=>'<a href="goods_movement_label.php?ord_id='+id+'">PDF</a>';
-const read=(html,heading="Μέσω")=>managerRows("WB-123",async()=>new Response("<table><tr><th>"+heading+"</th><th>PDF</th></tr>"+html+"</table>",{headers:{"Content-Type":"text/html"}}));
-test("manager lookup only accepts the corresponding row",async()=>{
- const html='<tr><td>WB-1234</td><td>'+anchor(111)+'</td></tr><tr><td>#WB-123</td><td>'+anchor(987)+'</td></tr>';
- assert.deepEqual(await read(html),[{reference:"WB-123",id:987}]);
- assert.deepEqual(await read("<script>"+html+"</script>"),[]);
+const read=(rows,header="<th>#</th><th>ID</th><th>Μέσω</th><th>PDF</th>")=>managerRows("WB-5637",async()=>new Response("<table><tr>"+header+"</tr>"+rows+"</table>",{headers:{"Content-Type":"text/html"}}));
+const row=(source,id,action="")=>"<tr><td>1</td><td>"+id+"</td><td>"+source+"</td><td>"+action+"</td></tr>";
+const source="MinePerfumeLab<br><small>#5637</small>";
+const expected=[{reference:"WB-5637",id:3397}];
+test("Shopify WB maps via Μέσω to independent ID even without href",async()=>{
+ assert.deepEqual(await read(row(source,3397)+row("MinePerfumeLab #5621",3392)),expected);
+ assert.deepEqual(await read(row(source,3397,anchor(3397))),expected);
 });
-test("reject links from adjacent rows and conflicting IDs",async()=>{
- await assert.rejects(read("<tr><td>WB-123</td><td></td></tr><tr><td>Other</td><td>"+anchor(111)+"</td></tr>"));
- await assert.rejects(read("<tr><td>WB-123</td><td>"+anchor(111)+anchor(222)+"</td></tr>"));
+test("reject unrelated store, notes and numeric prefix",async()=>{
+ for(const value of ["MinePerfumeLab #56370","Other #5637","MinePerfumeLab #5621"])assert.deepEqual(await read(row(value,3392,source)),[]);
 });
-test("only Μέσω qualifies, even when a note contains the desired order",async()=>{
- const row="<tr><td>WB-444</td><td>WB-123 "+anchor(111)+"</td></tr>";
- assert.deepEqual(await read(row),[]);
- assert.deepEqual(await read(row.replace("444","123"),"Notes"),[]);
+test("conflicting link or absent ID blocked",async()=>{
+ await assert.rejects(read(row(source,3397,anchor(3392))));
+ await assert.rejects(read(row(source,"")));
 });
-test("column moves, Greek accents and Shopify prefix",async()=>{
- const row="<tr><td>"+anchor(888)+"</td><td>Shopify <b>#WB-123</b></td></tr>";
- const result=await managerRows("WB-123",async()=>new Response("<table><tr><th>PDF</th><th>ΜΕΣΩ</th></tr>"+row+"</table>",{headers:{"Content-Type":"text/html"}}));
- assert.deepEqual(result,[{reference:"WB-123",id:888}]);
+test("reordered columns and uppercase heading",async()=>{
+ assert.deepEqual(await read("<tr><td>"+source+"</td><td>3397</td></tr>","<th>ΜΕΣΩ</th><th>ID</th>"),expected);
 });

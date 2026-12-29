@@ -49,7 +49,7 @@ export async function goodsMovement({orderName,resolveRows}, request=fetch, env=
   return bytes;
 }
 
-// Accept only explicit, unambiguous rows with a same-manager document anchor.
+// Accept only explicit, unambiguous rows with a matching source and internal ID.
 export async function managerRows(reference,send){
   const res=await send("orders.php");
   if(res.status!==200||!res.headers.get("content-type")?.toLowerCase().startsWith("text/html")||!res.body)throw Error("orders_unavailable");
@@ -65,7 +65,7 @@ export async function managerRows(reference,send){
     .replace(/&#(x[\da-f]+|\d+);/gi,(_,n)=>String.fromCodePoint(n[0].toLowerCase()==="x"?parseInt(n.slice(1),16):Number(n))).trim();
   const header=cell=>visibleText(cell).normalize("NFD").replace(/\p{M}/gu,"").toUpperCase().replace(/\s+/g," ").trim();
   for(const [,table] of html.matchAll(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table\s*>/gi)){
-    let via=-1,width=0;
+    let via=-1,idColumn=-1,width=0;
     for(const [,body] of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
       const cells=Array.from(body.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi),m=>m[2]);
       if(/<(?:td|th)\b[^>]*\b(?:colspan|rowspan)\s*=\s*["']?(?!1\b)\d/i.test(body)){
@@ -76,15 +76,19 @@ export async function managerRows(reference,send){
       if(headings.includes("ΜΕΣΩ")){
         if(headings.indexOf("ΜΕΣΩ")!==headings.lastIndexOf("ΜΕΣΩ"))throw Error("ambiguous_header");
         via=headings.indexOf("ΜΕΣΩ");
+        idColumn=headings.indexOf("ID");
+        if(idColumn!==headings.lastIndexOf("ID"))throw Error("ambiguous_header");
         width=cells.length;
         continue;
       }
       if(via<0||cells.length!==width)continue;
-      const visible=visibleText(cells[via]);
-      const refs=new Set(visible.match(/(?<![\p{L}\p{N}_-])WB-[0-9]+(?![\p{L}\p{N}_-])/gu)||[]);
-      if(!refs.has(reference))continue;
-      if(refs.size!==1)throw Error("ambiguous_mapping");
-      const ids=new Set();
+      const visible=visibleText(cells[via]).replace(/\s+/g,"");
+      const source=/^MinePerfumeLab#(?:WB-)?([1-9][0-9]*)$/i.exec(visible);
+      if(!source||"WB-"+source[1]!==reference)continue;
+      if(idColumn<0)throw Error("missing_id_column");
+      const idText=visibleText(cells[idColumn]);
+      if(!/^[1-9]\d{0,14}$/.test(idText))throw Error("invalid_document_id");
+      const ids=new Set([Number(idText)]);
       for(const [, ,href] of body.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)){
         if(!href.includes("goods_movement_label.php"))continue;
         const url=new URL(href.replaceAll("&amp;","&"),base);
