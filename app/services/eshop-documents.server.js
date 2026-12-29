@@ -66,8 +66,12 @@ export async function managerRows(reference,send){
   const header=cell=>visibleText(cell).normalize("NFD").replace(/\p{M}/gu,"").toUpperCase().replace(/\s+/g," ").trim();
   for(const [,table] of html.matchAll(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table\s*>/gi)){
     let via=-1,idColumn=-1,width=0;
-    for(const [,body] of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
-      const cells=Array.from(body.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi),m=>m[2]);
+    // The manager omits end tags, including the header row's </tr>.
+    // Bound each row and cell at the next opening tag or explicit end.
+    for(const fragment of table.split(/<tr\b[^>]*>/i).slice(1)){
+      const body=fragment.split(/<\/tr\s*>/i,1)[0];
+      const cells=body.split(/<t[dh]\b[^>]*>/i).slice(1)
+        .map(cell=>cell.split(/<\/t[dh]\s*>/i,1)[0]);
       if(/<(?:td|th)\b[^>]*\b(?:colspan|rowspan)\s*=\s*["']?(?!1\b)\d/i.test(body)){
         if(via>=0)throw Error("unsupported_table");
         continue;
