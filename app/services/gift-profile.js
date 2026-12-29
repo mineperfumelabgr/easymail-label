@@ -26,10 +26,18 @@ export function profile(catalog,current,history,gifts){
    .map(p=>p.title);
  return {options,history,gifts:[...new Set(gifts)]};
 }
-export function selectedGifts(form,count){
+export function selectedGifts(form,count,extras=false){
  const raw=form.get("giftNames");
  if(!raw)return [];
  const names=JSON.parse(String(raw));
- if(!Array.isArray(names)||names.length!==count||names.some(n=>typeof n!=="string"||!key(n)||n.length>90)||new Set(names.map(key)).size!==count)throw Error("Check sample names.");
+ if(!Array.isArray(names)||(extras?names.length<count:names.length!==count)||names.some(n=>typeof n!=="string"||!key(n)||n.length>90)||new Set(names.map(key)).size!==names.length)throw Error("Check sample names.");
  return names.map(n=>n.trim());
+}
+
+
+// The packing checklist supplies the minimum. Every additional gift needs a distinct name.
+export function packedGifts(form,minimum){
+ const names=selectedGifts(form,minimum,true);
+ if(names.length<minimum)throw Error("Check sample names.");
+ return names;
 }

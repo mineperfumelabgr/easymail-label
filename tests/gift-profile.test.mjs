@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {profile,selectedGifts} from "../app/services/gift-profile.js";
+import {profile,selectedGifts,packedGifts} from "../app/services/gift-profile.js";
 const catalog=["OUD","ARCHÉ","VESEVO","SAHEL","CORIUM","ALLERIA","PIPPI 100ml","OUD OF ROSES","MR. VETIVER","MONTEGO BAY"].map(title=>({title,productType:"EAU DE PARFUM",tags:[title==="ALLERIA"?"φρέσκα και διαπεραστικά":"ανατολίτικα και ξυλώδη"]}));
 test("current order, prior sets, bottles and gifts excluded",()=>{
  const {options}=profile(catalog,["Sahel"],[["Sample Set - Best Sellers"],["Pippi"]],["Corium"]);
@@ -20,4 +20,23 @@ test("confirmed gifts match quantity and cannot repeat",()=>{
  form.set("giftNames",JSON.stringify(["Arché","Oud"]));
  assert.throws(()=>selectedGifts(form,1));
  assert.deepEqual(selectedGifts(form,2),["Arché","Oud"]);
+});
+
+test("packing can add named gifts with or without a default allowance",()=>{
+ const form=new FormData();
+ assert.deepEqual(packedGifts(form,0),[]);
+ assert.throws(()=>packedGifts(form,2));
+ for(const names of [["Oud"],["Oud","Arché"],["Oud","Arché","Sahel"]]){
+   form.set("giftNames",JSON.stringify(names));
+   assert.deepEqual(packedGifts(form,0),names);
+   if(names.length>=2)assert.deepEqual(packedGifts(form,2),names);
+   else assert.throws(()=>packedGifts(form,2));
+ }
+});
+test("extras cannot be blank or duplicate an existing sample",()=>{
+ const form=new FormData();
+ for(const extra of ["","   ","Arche","OUD",null]){
+   form.set("giftNames",JSON.stringify(["Arché","Oud",extra]));
+   assert.throws(()=>packedGifts(form,2));
+ }
 });

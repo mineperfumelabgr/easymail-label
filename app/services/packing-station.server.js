@@ -1,4 +1,5 @@
-import {selectedGifts} from "./gift-profile";
+import {confirmPickup} from "./pickup-confirmation";
+import {selectedGifts,packedGifts} from "./gift-profile";
 import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
 import db from "../db.server";
@@ -227,7 +228,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     const alreadyPacked=acceptsPackedParcel(f,pending,defer);
     const early=defer&&f.get("early")==="yes";
     if(early&&(pending.id!==f.get("sessionId")||alreadyPacked||pending.voucherChoice||pending.carrier===PICKUP||!/^#?WB-[1-9]\d{0,14}$/.test(pending.orderName)))throw Error("Invalid early shipment.");
-    if(!early&&!alreadyPacked&&defer&&f.get("flyer")!=="yes")throw new Error("Scent the package and add the MINE flyer first.");
+    if(!early&&!alreadyPacked&&defer&&f.get("flyer")!=="yes")throw new Error(pending.carrier===PICKUP?"Scent the bag and add the MINE flyer first.":"Scent the package and add the MINE flyer first.");
     if(pending.carrier===PICKUP){
       if(defer&&String(f.get("pickupBarcode")||"").trim()!==pickupCode(id))throw new Error("Scan the correct pickup label first.");
       if(carrier!==PICKUP)throw new Error("Pickup orders cannot receive a courier voucher.");
@@ -242,15 +243,15 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued",carrier:PICKUP},data:{state:"issuing",pickupDate:null}});
         if(!claimed.count)throw new Error("Pickup already being processed.");
-        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,giftNames:selectedGifts(f,giftSampleCount(lines)),samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
+        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,giftNames:selectedGifts(f,giftSampleCount(lines),true),samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
       });
       try{
         // Shopify sends the native Ready for Pickup notification. Never create a fulfillment or voucher here.
         const {data}=await adminGraphql(admin,`mutation($input:FulfillmentOrderLineItemsPreparedForPickupInput!){fulfillmentOrderLineItemsPreparedForPickup(input:$input){userErrors{field message}}}`,{input:{lineItemsByFulfillmentOrder:groups}});
         const errors=data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors;
         if(!Array.isArray(errors)||errors.length)throw new Error(errors?.map(e=>e.message).join(" · ")||"Pickup response uncertain.");
-        const confirmed=await packingOrder(admin,id,{allowPickup:true});
-        if(!["READY_FOR_PICKUP","FULFILLED"].includes(confirmed.displayFulfillmentStatus))throw new Error("Shopify has not yet confirmed Ready for pickup.");
+        if(!await confirmPickup(()=>packingOrder(admin,id,{allowPickup:true})))
+          throw new Error("Shopify has not yet confirmed Ready for pickup.");
         return await finishPickup(pending);
       }catch(e){await db.packingStationPending.updateMany({where:{shop,id:pending.id,state:"issuing"},data:{state:"review",message:String(e.message).slice(0,1000)}});return {error:e.message};}
     }
@@ -286,7 +287,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       // Replace the previous attempt only if a failed request was explicitly released and a new session created.
       await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,
         ...(early?{packingItems:lines.map(({title,variantTitle,quantity,image})=>({title,variantTitle:variantTitle||"",quantity,image:image||null}))}:{}),
-        giftNames:early||alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!early&&!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!early&&!alreadyPacked,pieces})});
+        giftNames:early||alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines),true),alreadyPacked,notesConfirmed:!early&&!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!early&&!alreadyPacked,pieces})});
     },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
@@ -304,8 +305,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
   if(pending.carrier===PICKUP){
     if(intent!=="recover"||!["issuing","review"].includes(pending.state))throw new Error("Review pickup in Shopify. No courier operation is allowed.");
-    const order=await packingOrder(admin,pending.orderId,{allowPickup:true});
-    if(!["READY_FOR_PICKUP","FULFILLED"].includes(order.displayFulfillmentStatus))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
+    if(!await confirmPickup(()=>packingOrder(admin,pending.orderId,{allowPickup:true})))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
     return finishPickup(pending);
   }
   if(intent==="recover"){
@@ -328,9 +328,9 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw new Error("Voucher changed. Review before printing.");
     const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
     if(check?.details?.early&&!check.details.packed){
-      const names=selectedGifts(f,check.details.samples);
-      if(f.get("flyer")!=="yes"||f.get("wishes")!=="yes"||names.length!==check.details.samples||String((await packingOrderSummary(admin,pending.orderId))?.note||"").trim()!==f.get("note"))throw Error("Confirm packing checks before printing.");
-      await db.packingAudit.update({where:{id:check.id},data:{details:{...check.details,packed:true,giftNames:names,notesConfirmed:true,wishesConfirmed:true}}});
+      const names=packedGifts(f,check.details.samples);
+      if(f.get("flyer")!=="yes"||f.get("wishes")!=="yes"||String((await packingOrderSummary(admin,pending.orderId))?.note||"").trim()!==f.get("note"))throw Error("Confirm packing checks before printing.");
+      await db.packingAudit.update({where:{id:check.id},data:{details:{...check.details,packed:true,samples:names.length,giftNames:names,notesConfirmed:true,wishesConfirmed:true}}});
     }
     const prepared=!!check?.details?.early&&f.get("combined")==="yes"&&f.get("prepared")==="yes";
     const pdf=prepared?null:await labelPdf(row);
@@ -358,7 +358,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       await db.$transaction(async tx=>{
         const deleted=await tx.packingStationPending.deleteMany({where});
         if(!deleted.count)throw new Error("Packing session changed. Reload.");
-        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),alreadyPacked:!!requirements?.alreadyPacked,notesConfirmed:!requirements?.alreadyPacked,wishesConfirmed:!requirements?.alreadyPacked,samples:requirements?.samples,giftNames:requirements?.giftNames||[],shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
+        await tx.packingAudit.create({data:audit(pending,"completed",{...metrics(f),alreadyPacked:!!requirements?.alreadyPacked,notesConfirmed:!requirements?.alreadyPacked,wishesConfirmed:!requirements?.alreadyPacked,samples:requirements?.giftNames?.length||requirements?.samples,giftNames:requirements?.giftNames||[],shipmentId:row.id,voucher:row.voucher,labels,pieces:row.pieces||labels.length,assignedAt:pending.createdAt.toISOString()})});
       });
       return {completed:true,carrier:pending.carrier,orderName:pending.orderName,orderId:pending.orderId};
     }

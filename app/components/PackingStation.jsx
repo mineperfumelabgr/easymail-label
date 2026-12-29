@@ -17,7 +17,7 @@ import {printShippingPdf,printerSettings,printerInfo,supported,isAndroid,warmPri
 function SamplesPhoto(){
   const tr=useTranslation();
   return <img src="/packing-guide/samples-2ml.webp" alt={tr("Complimentary samples")+" · 2 ml"}
-    width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 84%",borderRadius:12}}/>;
+    width={90} height={90} style={{display:"block",width:90,height:90,flexShrink:0,objectFit:"cover",objectPosition:"center 84%",borderRadius:12}}/>;
 }
 function WishesPhoto(){
   const tr=useTranslation();
@@ -25,6 +25,25 @@ function WishesPhoto(){
     width={800} height={1067}
     style={{display:"block",width:"min(100%, clamp(182px,31.2dvh,319px))",margin:"0 auto",height:"auto",aspectRatio:"1.3",objectFit:"cover",borderRadius:12}}/>;
 }
+function OptionalSamples({task,blocked,confirm,children,enabled=true}){
+  const [open,toggle]=useState(false);
+  const el=task.language==="el";
+  if(!enabled)return children;
+  if(!open)return <>
+    <button className="ps-secondary" type="button" disabled={blocked} onClick={()=>toggle(true)}>
+      {el?"+ Προσθήκη δωρεάν δειγμάτων":"+ Add complimentary samples"}
+    </button>
+    {children}
+  </>;
+  return <section className="ps-manual-step ps-manual-active">
+    <div className="ps-manual-head"><SamplesPhoto/><h3>{el?"Δωρεάν δείγματα":"Complimentary samples"}</h3></div>
+    <GiftPicker session={task.session} count={0} el={el} blocked={blocked} confirm={confirm}/>
+    <button className="ps-secondary" type="button" disabled={blocked} onClick={()=>toggle(false)}>
+      {el?"Συνέχεια χωρίς δείγματα":"Continue without samples"}
+    </button>
+  </section>;
+}
+
 function Finish({task}){
   const tr=useTranslation();
   const {done,set,note,samples}=task;
@@ -35,16 +54,19 @@ function Finish({task}){
       <button type="button" onClick={()=>set({wishes:true})}>{tr("Confirm wishes card written & added")}</button>
     </section>;
   if(samples&&done.samples!==samples)return <section className="ps-manual-step ps-manual-active">
-    <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{tr("NEXT ACTION")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div>
-    <SamplesPhoto/>
+    <div className="ps-manual-head"><SamplesPhoto/><div><p className="ps-eyebrow">{tr("NEXT ACTION")}</p><h3>{tr("Complimentary samples")} · {samples}+</h3><p>{tr("No barcode required.")}</p></div></div>
     <GiftPicker session={task.session} count={samples} el={task.language==="el"} confirm={giftNames=>set({samples,giftNames})}/>
   </section>;
-  if(!done.flyer)return <section className="ps-manual-step ps-manual-active">
+  if(!done.flyer){
+    const flyer=<section className="ps-manual-step ps-manual-active">
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p></div></div>
       <img src="/packing-guide/mine-flyer-mist.webp" alt={tr("Scent the package")+" · "+tr("Add the MINE story flyer.")}
         width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 40%",borderRadius:12}}/>
     <button type="button" onClick={()=>set({flyer:true})}>{tr("Package scented & flyer added")}</button>
   </section>;
+    return samples||done.giftNames?.length?flyer:
+      <OptionalSamples task={task} confirm={giftNames=>set({samples:0,giftNames})}>{flyer}</OptionalSamples>;
+  }
   return null;
 }
 import { useState, useRef, useEffect, useId } from "react";
@@ -140,7 +162,7 @@ function PackingProgress({task,packed}){
   return <div className="ps-packed-steps">
     <strong>✓ {el?"Προϊόντα":"Products"}</strong>
     {(packed||done.wishes)&&<span>✓ {el?"Κάρτα":"Wishes card"}</span>}
-    {!!task.samples&&(packed||done.samples===task.samples)&&<span>✓ {el?"Δείγματα":"Samples"} × {task.samples}</span>}
+    {!!(done.giftNames?.length||task.samples)&&(packed||done.samples===task.samples)&&<span>✓ {el?"Δείγματα":"Samples"} × {done.giftNames?.length||task.samples}</span>}
     {(packed||done.flyer)&&<span>✓ {el?"Άρωμα & φυλλάδιο":"Scent & flyer"}</span>}
   </div>;
 }
@@ -260,9 +282,9 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const canStart=(!early||noteConfirmed)&&mode==="scan"&&!!employee&&fetcher.state==="idle"&&!warning&&!!activeLine&&verified===0&&!notice?.error&&!manualOpen&&!skipOpen;
   useEffect(()=>{
     if(!canStart)return;
-    const timer=setTimeout(()=>sound("prompt",language,1,undefined,activeLine),0);
+    const timer=setTimeout(()=>sound("prompt",language,1,order.pickup?"Pickup":undefined,activeLine),0);
     return ()=>clearTimeout(timer);
-  },[canStart,language,order.id,activeLine?.id]);
+  },[canStart,language,order.id,order.pickup,activeLine?.id]);
   const productsComplete=allVerified(lines,counts,true);
   const [flyer,setFlyer]=useState(false);
   const step=productsComplete&&noteConfirmed&&!wishesConfirmed?"wishes":packingChecklist({productsComplete,noteConfirmed,samplesConfirmed,wishesConfirmed});
@@ -270,7 +292,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   const stage=early&&!noteConfirmed?"notes":early&&productsComplete?"prepare":choosing?"choose":packed?"shipping":step==="shipping"&&!flyer?"flyer":step;
   useEffect(()=>{
     if(stage==="prepare"||stage==="choose"||stage==="products"||warning||!employee)return;
-    const prompt=stage==="shipping"&&order.pickup?"bag":stage;
+    const prompt=order.pickup?({wishes:"pickupWishes",flyer:"pickupFlyer",shipping:"bag"}[stage]||stage):stage;
     const timer=setTimeout(()=>announceStep(language,prompt,samples),notice?850:35);
     return ()=>clearTimeout(timer);
   },[stage,language,samples,order.id,order.pickup,warning,employee?.id]);
@@ -440,20 +462,23 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
     </ScanSequence>
     {notice?.manual&&<p className={"ps-feedback ps-inline-icon "+(notice.manual?"ps-manual-feedback":"ps-success")} role="status"><PsIcon name={notice.manual?"alert":"check"}/>{notice.text}</p>}</>}
     {stage==="notes"&&note&&<section ref={stage==="notes"?nextAction:undefined} tabIndex={-1} className={"ps-note ps-note-final "+(noteConfirmed?"ps-note-confirmed":stage==="notes"?"ps-note-active":"")} aria-label={tr("Order notes")}><strong className="ps-inline-icon"><PsIcon name="note"/>{noteConfirmed?tr("Order notes · Confirmed"):stage==="notes"?tr("NEXT ACTION · Follow order notes"):tr("Order notes · Check after products")}</strong><p>{note}</p><button type="button" className={noteConfirmed?"ps-secondary":""} aria-pressed={noteConfirmed} disabled={busy||!!warning||(!noteConfirmed&&stage!=="notes")} onClick={()=>setAcknowledgedNote(noteConfirmed?null:note)}>{noteConfirmed?tr("✓ Notes read & followed"):tr("Confirm notes read & followed")}</button></section>}
-    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift" size={25}/></div><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Add ")}{samples}{tr(" free fragrance samples")}</h3><p>{tr("No barcode required.")}</p></div></div>{task.station&&!order.rework&&!order.test?<><SamplesPhoto/><GiftPicker session={task.session} count={samples} el={el} blocked={busy||!!warning} confirm={names=>{setGiftNames(names);setConfirmedSamples(samples)}}/></>:<><SamplesPhoto/><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></>}</section>}
+    {stage==="samples"&&samples>0&&<section ref={stage==="samples"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step "+(samplesConfirmed?"ps-manual-done":stage==="samples"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Complimentary samples")}><div className="ps-manual-head"><SamplesPhoto/><div><p className="ps-eyebrow">{samplesConfirmed?tr("COMPLETED"):stage==="samples"?tr("NEXT ACTION"):tr("AFTER PRODUCT CHECK")}</p><h3>{tr("Complimentary samples")} · {samples}+</h3><p>{tr("No barcode required.")}</p></div></div>{task.station&&!order.rework&&!order.test?<><GiftPicker session={task.session} count={samples} el={el} blocked={busy||!!warning} confirm={names=>{setGiftNames(names);setConfirmedSamples(samples)}}/></>:<><button type="button" className={samplesConfirmed?"ps-secondary":""} aria-pressed={samplesConfirmed} disabled={busy||!!warning||(!samplesConfirmed&&stage!=="samples")} onClick={()=>setConfirmedSamples(samplesConfirmed?0:samples)}>{samplesConfirmed?tr("✓ Samples added"):tr("Confirm samples added")}</button></>}</section>}
 {stage==="wishes"&&    <section ref={stage==="wishes"?nextAction:undefined} tabIndex={-1} className={"ps-manual-step ps-wishes "+(wishesConfirmed?"ps-manual-done":stage==="wishes"?"ps-manual-active":"ps-manual-waiting")} aria-label={tr("Handwritten wishes card")}>
       <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="note" size={25}/></div><div><p className="ps-eyebrow">{wishesConfirmed?tr("COMPLETED"):stage==="wishes"?tr("NEXT ACTION"):tr("REQUIRED FOR EVERY ORDER")}</p><h3>{tr("Write the wishes card")}</h3><p>{tr("Use the customer name in the top bar. Write the personal message and place the card inside the ")}{order.pickup?tr("shopping bag"):tr("parcel")}.</p></div></div>
       <WishesPhoto/>
       <button type="button" className={wishesConfirmed?"ps-secondary":""} aria-pressed={wishesConfirmed} disabled={busy||!!warning||(!wishesConfirmed&&stage!=="wishes")} onClick={()=>setWishesConfirmed(!wishesConfirmed)}>{wishesConfirmed?tr("✓ Wishes card written & added"):tr("Confirm wishes card written & added")}</button>
     </section>}
-    {stage==="flyer"&&<section ref={nextAction} tabIndex={-1} className="ps-manual-step ps-manual-active">
-      <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>{tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p></div></div>
-      <img src="/packing-guide/mine-flyer-mist.webp" alt={tr("Scent the package")+" · "+tr("Add the MINE story flyer.")}
+    {stage==="flyer"&&<OptionalSamples task={task} blocked={busy||!!warning} confirm={setGiftNames}
+      enabled={task.station&&!order.rework&&!order.test&&!samples&&!giftNames.length}>
+      <section ref={nextAction} tabIndex={-1} className="ps-manual-step ps-manual-active">
+      <div className="ps-manual-head"><div className="ps-manual-icon"><PsIcon name="gift"/></div><div><h3>{order.pickup?(el?"Αρωμάτισε τη σακούλα":"Scent the bag"):tr("Scent the package")}</h3><p>{tr("Add the MINE story flyer.")}</p></div></div>
+      <img src="/packing-guide/mine-flyer-mist.webp" alt={order.pickup?(el?"Αρωμάτισε τη σακούλα":"Scent the bag"):tr("Scent the package")+" · "+tr("Add the MINE story flyer.")}
         width={660} height={880} style={{display:"block",width:"min(100%, clamp(180px,32dvh,320px))",margin:"0 auto",height:"auto",aspectRatio:"1",objectFit:"cover",objectPosition:"center 40%",borderRadius:12}}/>
-      <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{tr("Package scented & flyer added")}</button>
-    </section>}
+      <button type="button" disabled={busy||!!warning} onClick={()=>{setFlyer(true);if(pickup)printPickup()}}>{order.pickup?(el?"Αρωμάτισα τη σακούλα και έβαλα το φυλλάδιο":"Bag scented & flyer added"):tr("Package scented & flyer added")}</button>
+    </section></OptionalSamples>}
     {complete&&!packed&&<p className="ps-feedback ps-success ps-inline-icon" role="status"><PsIcon name="check"/>{tr(" All packing checks completed. ")}{order.pickup?tr("Ready to prepare the bag for collection."):tr("Ready to close the parcel.")}</p>}
     {!choosing&&order.voucherChoice&&<p className="ps-feedback ps-info" role="status">{order.voucherChoice.mode==="reuse"?<strong>{tr("Reprint voucher")} · {order.voucherChoice.carrier} · {order.voucherChoice.voucher}</strong>:<strong>{language==="el"?"Η νέα ετικέτα θα εκδοθεί όταν πατήσεις Εκτύπωση.":"A new label will be issued when you press Print."}</strong>}</p>}
+    {complete&&pickup&&busy&&<p role="status">{el?"Έλεγχος ετοιμότητας στο Shopify…":"Checking pickup status in Shopify…"}</p>}
     {complete&&pickup&&<section className="ps-scan-card" ref={nextAction}>
       <h3>{tr("Verify store pickup · ")}{order.name}</h3>
       <p role="status">{tr(pickupStatus)}</p>
@@ -761,7 +786,7 @@ export default function PackingStation({standalone=false}){
     </div></main>;
   }
   return <main className={"packing-station "+(standalone?"ps-standalone":"")}>
-    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form id="ps-lock-session" method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Daily Labels")}</Link>}</header>
+    <header className="ps-header"><div className="ps-brand-icon"><PsIcon name="box" size={28}/></div><div className="ps-header-text"><p className="ps-eyebrow">{tr("MINE · COURIER APP")}</p><h1>{tr("Packing Station")}</h1><p>{selected?.pickup?(language==="el"?"ΠΑΡΑΛΑΒΗ ΑΠΟ ΤΟ ΚΑΤΑΣΤΗΜΑ · ΣΑΚΟΥΛΑ":"STORE PICKUP · SHOPPING BAG"):tr("One order. One package. One verified label.")}</p></div>{standalone?<fetcher.Form id="ps-lock-session" method="post" onSubmit={e=>{if(own.length&&!window.confirm(tr("Lock station? Your assigned orders will stay assigned. Any unsubmitted scans must be repeated.")))e.preventDefault();}}><input type="hidden" name="intent" value="lock"/><button className="ps-secondary ps-lock" type="submit" disabled={busy}>{tr("Lock station")}</button></fetcher.Form>:<Link className="ps-back" to="/app">{tr("← Daily Labels")}</Link>}</header>
     {standalone&&<OperationsNav view="packing" activeBatch={own.length>0}/>}
     <Steps stage={pending&&(!finishing||task.ready||pending.packed)?2:own.length?1:0} pickup={selected?.pickup}/>
     <div className="ps-operator"><div className="ps-operator-icon"><PsIcon name="user" size={23}/></div>

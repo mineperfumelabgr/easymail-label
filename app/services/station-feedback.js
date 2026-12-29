@@ -89,6 +89,9 @@ function stepPrompts(count){
     flyer:["Scent the package and add the flyer.","Αρωμάτισε το πακέτο και πρόσθεσε το φυλλάδιο."],
     shipping:["Print the shipping label.","Εκτύπωσε την ετικέτα αποστολής."],
     label:["Scan the shipping label.","Σκάναρε την ετικέτα αποστολής."],
+    pickupIntro:["Store pickup order. Use a shopping bag.","Παραγγελία με παραλαβή από το κατάστημα. Χρησιμοποίησε σακούλα."],
+    pickupWishes:["Write the card and put it in the bag.","Γράψε την κάρτα και βάλε την στη σακούλα."],
+    pickupFlyer:["Scent the bag and put the flyer inside.","Αρωμάτισε τη σακούλα και βάλε μέσα το φυλλάδιο."],
     bag:["Scan the bag label.","Σκάναρε την ετικέτα της σακούλας."]
   };
 }
@@ -160,6 +163,8 @@ function sayResult(kind,language,delay,next,carrier,line,phrase){
       const text=phrase|| (kind==="done"?completionMessage(greek,carrier):kind==="prompt"?productName(language,next):
         next&&!wrong?result+". "+productName(language,next):result);
       const parts=[[language,text]];
+      if(kind==="prompt"&&carrier==="Pickup")
+        parts.unshift([language,stepPrompts(0).pickupIntro[greek?1:0]]);
       if(line&&(next||(kind==="item"&&next===0))&&fullGuide())parts.push(...productSpeech(line,language));
       speakParts(engine,parts.filter(([,text])=>text));
     }catch{/* the visual result and beep still work */}
@@ -249,3 +254,4 @@ export function loadGreekVoice(){
  if(missing?.length)await refresh();
  }).catch(()=>{}).finally(()=>{loading=null});
 }
+
