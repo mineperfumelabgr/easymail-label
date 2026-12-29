@@ -4,7 +4,7 @@ import {profile} from "./gift-profile";
 
 export async function giftProfile(admin,identity,session){
  const {shop,employee}=identity;
- const row=await db.packingStationPending.findFirst({where:{shop,employeeId:employee.id,id:session,state:"queued"}});
+ const row=await db.packingStationPending.findFirst({where:{shop,employeeId:employee.id,id:session,state:{in:["queued","label"]}}});
  if(!row||row.message==="ADMIN_REWORK")throw Error("Assignment changed");
  const {data:{order,products}}=await adminGraphql(admin,`query Gifts($id:ID!){
    order(id:$id){id createdAt lineItems(first:50){nodes{title currentQuantity}} customer{id}}

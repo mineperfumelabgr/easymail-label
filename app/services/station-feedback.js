@@ -81,6 +81,8 @@ function productSpeech(line,language){
 
 function stepPrompts(count){
   return {
+    qr:["Printing the shipping QR code.","Εκτυπώνεται ο κωδικός QR αποστολής."],
+    courierPrint:["Printing the courier label.","Εκτυπώνεται η ετικέτα του courier."],
     notes:["Check the order notes.","Έλεγξε τις σημειώσεις της παραγγελίας."],
     samples:["Add "+count+" samples.","Πρόσθεσε "+count+" δείγματα."],
     wishes:["Write and add the card.","Γράψε την κάρτα και βάλε την στο πακέτο."],
