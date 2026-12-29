@@ -52,3 +52,17 @@ test("conflicting link or absent ID blocked",async()=>{
 test("reordered columns and uppercase heading",async()=>{
  assert.deepEqual(await read("<tr><td>"+source+"</td><td>3397</td></tr>","<th>ΜΕΣΩ</th><th>ID</th>"),expected);
 });
+
+test("20-column manager with implicit header and cell endings",async()=>{
+ const line=(tag,values)=>"<tr>"+Array.from({length:20},(_,i)=>"<"+tag+" class=x>"+(values[i]??"")).join("");
+ const html="<table>"+line("th",{1:"ID",6:"Μέσω"})+
+   line("td",{1:3398,6:"MinePerfumeLab<br>#5635",18:anchor(3398)})+"</td></tr>"+
+   line("td",{1:3397,6:"MinePerfumeLab #5637",18:anchor(3397)})+"</table>";
+ const rows=await managerRows("WB-5635",async()=>new Response(html,{headers:{"Content-Type":"text/html"}}));
+ assert.deepEqual(rows,[{reference:"WB-5635",id:3398}]);
+});
+test("implicit endings cannot borrow an ID or link from the next row",async()=>{
+ const header="<th>#<th>ID<th>Μέσω<th>PDF";
+ await assert.rejects(read("<tr><td>1<td><td>"+source+"<td><tr><td>2<td>3392<td>Other<td>"+anchor(3392),header),/invalid_document_id/);
+ await assert.rejects(read("<tr><td>1<td>3397<td>"+source+"<td>"+anchor(3392),header),/ambiguous_mapping/);
+});
