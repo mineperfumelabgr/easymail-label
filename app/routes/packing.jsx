@@ -38,9 +38,10 @@ export async function loader({request}){
   try{
     const admin=await packingAdmin(identity);
     const p=new URL(request.url).searchParams;
-    if(p.has("gifts")){
-      const session=p.get("gifts");
-      try{return data(await giftProfile(admin,identity,session),{headers:noStoreHeaders()});}
+    if(p.has("gifts")||p.has("history")){
+      const history=p.has("history");
+      const session=p.get(history?"history":"gifts");
+      try{return data(await giftProfile(admin,identity,session,history),{headers:noStoreHeaders()});}
       catch{return data({session,unavailable:true},{headers:noStoreHeaders()});}
     }
     if(p.has("queueItems")){try{
@@ -200,6 +201,7 @@ function StationPage(){
   if(restoring)return <main className="pw-login"><div className="pw-card"><h1>{tr("Checking saved tablet access…")}</h1><p role="status">{tr("Restoring this tablet’s existing session before requesting a new pairing code.")}</p></div></main>;
   return page.mode==="active"?<><PrinterPanel voice={page.view==="voice"} settings={page.view==="printer"||page.view==="voice"}/>{["printer","voice"].includes(page.view)?null:page.manager&&["staff","performance"].includes(page.view)?<StationAdmin key={page.view}/>:page.view==="packing"?<PackingStation key={page.employee.id} standalone/>:<PackingOperations key={page.employee.id+":"+page.view}/>}</>:<LoginScreen key={page.mode} mode={page.mode} deviceName={page.deviceName}/>;
 }
+
 
 
 

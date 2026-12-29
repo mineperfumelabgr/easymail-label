@@ -284,7 +284,9 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued"},data:{state:"issuing",carrier,pickupDate}});
       if(!claimed.count)throw new Error("Order already being processed. Reload.");
       // Replace the previous attempt only if a failed request was explicitly released and a new session created.
-      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,giftNames:early||alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!early&&!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!early&&!alreadyPacked,pieces})});
+      await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,early,
+        ...(early?{packingItems:lines.map(({title,variantTitle,quantity,image})=>({title,variantTitle:variantTitle||"",quantity,image:image||null}))}:{}),
+        giftNames:early||alreadyPacked?[]:selectedGifts(f,giftSampleCount(lines)),alreadyPacked,notesConfirmed:!early&&!alreadyPacked,samples:alreadyPacked?0:giftSampleCount(lines),wishesConfirmed:!early&&!alreadyPacked,pieces})});
     },{isolationLevel:"Serializable"});
     try{
       const row=await issue(admin,shop,id,carrier,weight,{employeeName:employee.name,pieces,pickupDate,codOverride:mode==="yes"?true:mode==="no"?false:null,codAmount,packingSessionId:pending.id,defer,voucherChoice:choice});
@@ -366,7 +368,3 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   }
   throw new Error("Unknown packing action.");
 }
-
-
-
-
