@@ -1,4 +1,4 @@
-import {confirmPickup} from "./pickup-confirmation";
+import {confirmPickup,pickupStatusQuery} from "./pickup-confirmation";
 import {selectedGifts,packedGifts} from "./gift-profile";
 import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
@@ -211,6 +211,21 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     console.info("PACKING_RELEASE_BATCH",{shop,employeeId,releasedCount:result.releasedCount});
     return result;
   }
+  async function checkPickup(id){
+    let last;
+    const ready=await confirmPickup(async()=>{
+      const {data}=await adminGraphql(admin,pickupStatusQuery,{id});
+      const order=data?.order;
+      if(order?.id!==id)return null;
+      last=order;
+      return order;
+    });
+    if(!ready)console.warn("PACKING_PICKUP_UNCONFIRMED",JSON.stringify({
+      status:last?.displayFulfillmentStatus,
+      groups:last?.fulfillmentOrders?.nodes?.map(g=>[g.status,g.deliveryMethod?.methodType,g.supportedActions?.map(a=>a.action)])
+    }));
+    return ready;
+  }
   async function finishPickup(pending){
     await db.$transaction(async tx=>{
       const saved=await tx.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
@@ -250,7 +265,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
         const {data}=await adminGraphql(admin,`mutation($input:FulfillmentOrderLineItemsPreparedForPickupInput!){fulfillmentOrderLineItemsPreparedForPickup(input:$input){userErrors{field message}}}`,{input:{lineItemsByFulfillmentOrder:groups}});
         const errors=data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors;
         if(!Array.isArray(errors)||errors.length)throw new Error(errors?.map(e=>e.message).join(" · ")||"Pickup response uncertain.");
-        if(!await confirmPickup(()=>packingOrder(admin,id,{allowPickup:true})))
+        if(!await checkPickup(id))
           throw new Error("Shopify has not yet confirmed Ready for pickup.");
         return await finishPickup(pending);
       }catch(e){await db.packingStationPending.updateMany({where:{shop,id:pending.id,state:"issuing"},data:{state:"review",message:String(e.message).slice(0,1000)}});return {error:e.message};}
@@ -305,7 +320,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
   if(pending.carrier===PICKUP){
     if(intent!=="recover"||!["issuing","review"].includes(pending.state))throw new Error("Review pickup in Shopify. No courier operation is allowed.");
-    if(!await confirmPickup(()=>packingOrder(admin,pending.orderId,{allowPickup:true})))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
+    if(!await checkPickup(pending.orderId))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
     return finishPickup(pending);
   }
   if(intent==="recover"){
