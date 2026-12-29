@@ -32,3 +32,15 @@ test("no fallback to Shopify digits or ambiguous rows",async()=>{
    await assert.rejects(run("#WB-123",bytes,"application/pdf",async()=>rows),/ambiguous_mapping/);
  }
 });
+import {managerRows} from "../app/services/eshop-documents.server.js";
+const anchor=id=>'<a href="goods_movement_label.php?ord_id='+id+'">PDF</a>';
+const read=html=>managerRows("WB-123",async()=>new Response(html,{headers:{"Content-Type":"text/html"}}));
+test("manager lookup only accepts the corresponding row",async()=>{
+ const html='<tr><td>WB-1234</td><td>'+anchor(111)+'</td></tr><tr><td>#WB-123</td><td>'+anchor(987)+'</td></tr>';
+ assert.deepEqual(await read(html),[{reference:"WB-123",id:987}]);
+ assert.deepEqual(await read("<script>"+html+"</script>"),[]);
+});
+test("reject links from adjacent rows and conflicting IDs",async()=>{
+ await assert.rejects(read("<tr>WB-123</tr><tr>"+anchor(111)+"</tr>"));
+ await assert.rejects(read("<tr>WB-123"+anchor(111)+anchor(222)+"</tr>"));
+});

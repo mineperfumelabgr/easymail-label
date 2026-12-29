@@ -48,3 +48,36 @@ export async function goodsMovement({orderName,resolveRows}, request=fetch, env=
   if(!pdf.getPageCount()||pdf.getPageCount()>20)throw Error("invalid_pages");
   return bytes;
 }
+
+// Accept only explicit, unambiguous rows with a same-manager document anchor.
+export async function managerRows(reference,send){
+  const res=await send("orders.php");
+  if(res.status!==200||!res.headers.get("content-type")?.toLowerCase().startsWith("text/html")||!res.body)throw Error("orders_unavailable");
+  const chunks=[];
+  let size=0;
+  for await(const part of res.body){
+    if((size+=part.length)>limit)throw Error("orders_too_large");
+    chunks.push(part);
+  }
+  const html=Buffer.concat(chunks).toString().replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ");
+  const rows=[];
+  for(const [,body] of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)){
+    if(/<tr\b/i.test(body))continue;
+    const visible=body.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ");
+    const refs=new Set(visible.match(/(?<![\w-])WB-[0-9]+(?![\w-])/g)||[]);
+    if(!refs.has(reference))continue;
+    if(refs.size!==1)throw Error("ambiguous_mapping");
+    const ids=new Set();
+    for(const [,quote,href] of body.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)){
+      const url=new URL(href.replaceAll("&amp;","&"),base);
+      if(url.origin+url.pathname!==base+"goods_movement_label.php")continue;
+      for(const id of url.searchParams.getAll("ord_id")){
+        if(!/^[1-9]\d{0,14}$/.test(id))throw Error("invalid_document_id");
+        ids.add(Number(id));
+      }
+    }
+    if(ids.size!==1)throw Error("ambiguous_mapping");
+    rows.push({reference,id:[...ids][0]});
+  }
+  return rows;
+}
