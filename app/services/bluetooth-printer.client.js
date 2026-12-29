@@ -101,7 +101,7 @@ async function renderSource(pdfjs,encoded,isQr){
     const pdf=await task.promise;
     if(pdf.numPages!==1)return null;
     const page=await pdf.getPage(1),base=page.getViewport({scale:1});
-    if(Math.abs(base.width-(isQr?283.46:479))>2||Math.abs(base.height-(isQr?425.2:284))>2)return null;
+    if(Math.abs(base.width-(isQr?283.46:479))>(isQr?2:4)||Math.abs(base.height-(isQr?425.2:284))>2)return null;
     const viewport=page.getViewport({scale:4});
     const canvas=document.createElement("canvas");
     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
@@ -109,7 +109,7 @@ async function renderSource(pdfjs,encoded,isQr){
     return canvas;
   }finally{await task.destroy()}
 }
-async function combinedJobs(label,qr,settings,onProgress){
+export async function combinedJobs(label,qr,settings,onProgress){
   const pdfjs=await pdfLibrary();
   const acs=await renderSource(pdfjs,label,false);
   const fiscal=acs&&await renderSource(pdfjs,qr,true);
@@ -169,7 +169,7 @@ async function prepareProducts(products,settings,onProgress){
   }
   return jobs;
 }
-export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null,products=null,combinedQR=null}={}){
+export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false,pickup=null,products=null,combinedQR=null,preparedJobs=null}={}){
   const roll=products?"90 × 210":"100 × 170";
   if(typeof window!=="undefined"&&localRead("mine.label.roll")!==roll&&(products||localRead("mine.label.roll"))){
     const message=document.querySelector(".stationLocale")?.lang==="el"?"Επιβεβαίωσε το ρολό":"Confirm label roll";
@@ -185,7 +185,7 @@ export async function printShippingPdf(pdfBase64,settings,onProgress,{test=false
     await connectPrinter({path});
     onProgress?.(products?"Preparing product labels…":pickup?"Preparing pickup label…":"Preparing original courier PDF…");
     const prepareStart=performance.now();
-    const jobs=combinedQR?await combinedJobs(pdfBase64,combinedQR,settings,onProgress):products?await prepareProducts(products,settings,onProgress):pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress);
+    const jobs=preparedJobs|| (combinedQR?await combinedJobs(pdfBase64,combinedQR,settings,onProgress):products?await prepareProducts(products,settings,onProgress):pickup?[pickupJob(pickup,settings)]:test?[settings.compression==="raw"?new TextEncoder().encode('SIZE 100 mm,170 mm\r\nCLS\r\nTEXT 120,140,"3",0,2,2,"MINE PRINT TEST"\r\nPRINT 1,1\r\n'):compressionTestCommands(settings.compression)]:await rasterCommands(pdfBase64,settings,onProgress));
     const prepareMs=performance.now()-prepareStart;
     if(!selected?.gatt?.connected||!channel)throw new Error("Printer disconnected. Connect it again.");
     const fast=settings.fast===true;

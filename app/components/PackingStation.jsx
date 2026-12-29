@@ -1,5 +1,6 @@
 import ParcelPrintActions from "./ParcelPrintActions";
-import {fetchQR,sendPair} from "../services/packing-qr";
+import {useParcelPreview} from "./useParcelPreview";
+import {fetchQR} from "../services/packing-qr";
 import GiftPicker from "./GiftPicker";
 import OrderShelf from "./OrderShelf";
 import ScanSequence from "./ScanSequence";
@@ -317,6 +318,7 @@ function Scanner({order,lines,employees,warning,index,total,today,onSkip,fetcher
   function prepare(){
     if(started.current||busy||warning||!validShipping||stage!=="prepare")return;
     started.current=true;
+    task.started.current={id:task.session,time:performance.now()};
     task.set({note});
     fetcher.submit({...shipping,intent:"complete",early:"yes",sessionId:task.session,orderId:order.id,employee,note,checks:JSON.stringify(checks)},{method:"post"});
   }
@@ -455,6 +457,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
   const el=task.language==="el";
   const packed=early&&pending.packed&&(!task.note||task.done.note===task.note);
   const ready=!early||packed||task.ready;
+  const preview=task.preview;
   const scanReady=ready&&(!early||["sent","continue"].includes(task.qr)||verified.length>0);
   useEffect(()=>{
     if(scanReady&&!busy&&!printing&&!scanError&&pending.state==="label")input.current?.focus();
@@ -482,7 +485,7 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
         return;
       }
     }
-    fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan" :"reworkPrint"):intent==="combined"?"reprint":intent,reworkId:pending.rework||"",employee,combined:intent==="combined"?"yes":"no",giftNames:JSON.stringify(task.done.giftNames||[]),flyer:task.done.flyer?"yes":"no",note:task.done.note||"",samples:String(packed?task.samples:task.done.samples||0),wishes:packed||task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
+    fetcher.submit({...task.work.fields(),intent:pending.rework?(intent==="label"?"reworkScan" :"reworkPrint"):intent==="combined"?"reprint":intent,reworkId:pending.rework||"",employee,prepared:intent==="combined"&&preview.jobs?"yes":"no",combined:intent==="combined"?"yes":"no",giftNames:JSON.stringify(task.done.giftNames||[]),flyer:task.done.flyer?"yes":"no",note:task.done.note||"",samples:String(packed?task.samples:task.done.samples||0),wishes:packed||task.done.wishes?"yes":"no",sessionId:pending.id,barcode},{method:"post"});
     setBarcode("");
   }
   if(pending.carrier==="Pickup")return <section className="ps-panel ps-work-panel ps-pickup-work"><div className="ps-pickup-banner"><PsIcon name="box"/><strong>{tr("Store pickup · Review")}</strong></div><p>{pending.message||tr("Checking the Ready for pickup status.")}</p>{result?.error&&<p role="alert" className="ps-feedback ps-error">{tr(result.error)}</p>}<button type="button" disabled={busy} onClick={()=>send("recover")}>{tr("Check pickup status")}</button><small>{tr("No voucher will be issued. If Shopify has not marked the order ready, review it in Shopify before continuing.")}</small></section>;
@@ -502,8 +505,22 @@ function PendingLabel({order,pending,fetcher,employee,standalone,task,direct,pri
     {pending.state==="label"?<>
       {scanReady&&<div className="ps-feedback ps-success ps-inline-icon"><PsIcon name="check"/>{tr(" Scan all labels to complete the order")}</div>}
       {!direct&&result?.pdf&&<ShippingLabelPrint result={result} standalone={standalone} onPrintEnd={()=>input.current?.focus()}/>}
+      {early&&direct&&<small role="status">{preview.phase==="ready"?
+        (el?"Έτοιμο σε ":"Ready in ")+preview.seconds+" s"+(preview.jobs.length>1?(el?" · Ξεχωριστές ετικέτες":" · Separate labels"):""):
+        preview.phase==="failed"?(el?"Η προετοιμασία απέτυχε":"Preparation failed"):
+        preview.phase==="qr"?(el?"Ανάκτηση QR":"Retrieving QR")+" · "+preview.attempt:(el?"Προετοιμασία ετικέτας…":"Preparing label…")}</small>}
       {early&&ready&&<div style={{display:"grid",gap:12}}>
-        <ParcelPrintActions attempted={!!pending.packed||verified.length>0} el={el} disabled={busy||printing} send={send} retryQR={task.retryQR}/>
+        {preview.jobs||!direct?<ParcelPrintActions attempted={!!pending.packed||verified.length>0} el={el} disabled={busy||printing} send={send} retryQR={task.retryQR}/>:
+          <>{(preview.phase==="failed"||preview.attempt>=3)&&<div className="ps-feedback ps-error" role="alert">
+            {preview.failedAt&&preview.failedAt!=="qr"?(el?"Δεν ετοιμάστηκε η ετικέτα":"Label preparation failed"):(el?"Το QR δεν είναι ακόμη διαθέσιμο":"QR not available yet")} · {pending.orderName}
+            <p><a href="https://mineperfumelab.eshopservices.gr/manager/orders.php" target="_blank" rel="noopener noreferrer">{el?"Άνοιγμα eShopServices":"Open eShopServices"}</a></p>
+            <div className="ps-parcel-prints">
+              <button disabled={busy||printing} onClick={preview.retry}>{el?"Νέα αναζήτηση QR":"Retry QR retrieval"}</button>
+              <button className="ps-secondary" disabled={busy||printing} onClick={()=>send("reprint")}>{el?"Μόνο ετικέτα courier":"Print courier only"}</button>
+              {pending.packed&&<button disabled={busy||printing} onClick={task.retryQR}>{el?"Μόνο QR":"Print QR only"}</button>}
+            </div>
+          </div>}
+          {preview.phase!=="failed"&&<button disabled>{el?"Προετοιμασία ετικέτας και QR…":"Preparing shipping label & QR…"}</button>}</>}
         {(task.qr==="error"||!direct&&pending.packed&&!task.qr)&&<div role="alert" className="ps-feedback ps-error">
           {pending.orderName} · {el?"Ελέγξτε το QR στο eShopServices και τον εκτυπωτή.":"QR unavailable or printing uncertain. Check eShopServices and the printer."}
           <p><a href="https://mineperfumelab.eshopservices.gr/manager/orders.php" target="_blank" rel="noopener noreferrer">{el?"Άνοιγμα eShopServices":"Open eShopServices"}</a></p>
@@ -619,6 +636,8 @@ export default function PackingStation({standalone=false}){
   const [direct,enable]=useState(false);
   task.direct=direct;
   useEffect(()=>{enable(standalone&&isAndroid()&&supported());},[standalone]);
+  task.started=useRef(null);
+  task.preview=useParcelPreview(pending,direct,task.started);
   const [printing,mark]=useState(false),[status,show]=useState("");
   const [qrState,setQR]=useState({});
   task.qr=qrState.session===session?qrState.value:null;
@@ -626,7 +645,7 @@ export default function PackingStation({standalone=false}){
   async function printQR(){
     const el=language==="el";
     try{
-      const pdf=await fetchQR(session,i=>show((el?"Ανάκτηση QR ":"Retrieving QR ")+i+"/3"));
+      const pdf=task.preview.qr||await fetchQR(session,i=>show((el?"Ανάκτηση QR ":"Retrieving QR ")+i+"/3"));
       announceStep(language,"qr");
       show(el?"Εκτύπωση QR…":"Printing shipping QR…");
       await printShippingPdf(pdf,{...printerSettings(),compression:"raw"},()=>{});
@@ -648,30 +667,25 @@ export default function PackingStation({standalone=false}){
   const sent=useRef(null);
   useEffect(()=>{
     const result=fetcher.data;
-    if(!session||!direct||!result?.pdf||result.printSession!==session||sent.current===result)return;
+    if(!session||!direct||(!result?.pdf&&!result?.prepared)||result.printSession!==session||sent.current===result)return;
     sent.current=result;
     mark(true);show(tr("Preparing shipping label…"));
     (async()=>{
       await warmPrinter();
       if(!printerInfo().connected)throw new Error(tr("Connect printer above, then reprint this label."));
-      if(result.withQR&&pending?.carrier==="ACS"&&pending.id===session){
-        const el=language==="el";
-        let combinedQR;
-        try{
-          combinedQR=await fetchQR(session,i=>show((el?"Ανάκτηση QR ":"Retrieving QR ")+i+"/3"));
-        }catch{
-          // Never retry a printer write. Keep the existing voucher usable.
-          setQR({session,value:"error"});
-        }
+      const progress=s=>show(s.split(" · ").slice(0,2).join(" · "));
+      if(result.withQR){
+        const preview=task.preview;
+        if(!result.prepared||!preview.jobs||session!==pending?.id||JSON.stringify(result.labels)!==JSON.stringify(pending.labels))
+          throw Error("Refresh the parcel before printing.");
         announceStep(language,"courierPrint");
-        await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},show,{combinedQR});
-        if(combinedQR)setQR({session,value:"sent"});
-        show(combinedQR?(el?"Εστάλησαν ετικέτα και QR":"Courier label and QR sent"):(el?"Εστάλη μόνο η ετικέτα":"Only the courier label was sent"));
+        await printShippingPdf(null,preview.settings,progress,{preparedJobs:preview.jobs});
+        setQR({session,value:"sent"});
+        show(language==="el"?"Εστάλησαν ετικέτα και QR":"Courier label and QR sent");
         return;
       }
-      if(result.withQR)announceStep(language,"courierPrint");
-      await sendPair(()=>printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},s=>show(s.split(" · ").slice(0,2).join(" · "))),result.withQR?printQR:null);
-      if(result.withQR)return;
+      await printShippingPdf(result.pdf,{...printerSettings(),compression:"raw"},progress);
+      if(result.earlyPrint)setQR({session,value:"continue"});
       if(result.printOnly)fetcher.submit({intent:"reworkSent",reworkId:result.reworkId},{method:"post"});
       else show(tr("Label sent · Check the printed barcode"));
     })().catch(e=>{sound("error");show(e.message);if(result.reworkId)fetcher.submit({intent:"reworkError",reworkId:result.reworkId},{method:"post"})}).finally(()=>mark(false));
