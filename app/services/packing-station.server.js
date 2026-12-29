@@ -70,6 +70,11 @@ async function confirmedShipment(admin,shop,pending,strict=false){
   if(order.displayFulfillmentStatus!=="FULFILLED"||!labels.every(n=>tracking.has(n)))throw new Error("Voucher exists but Shopify fulfillment or tracking is incomplete. Review the existing shipment before continuing.");
   return {row,labels};
 }
+export async function sessionVoucher(admin,shop,pending){
+  const {row,labels}=await confirmedShipment(admin,shop,pending,true);
+  if(JSON.stringify(labels)!==JSON.stringify(pending.labels))throw Error("Shipment changed.");
+  return labelPdf(row);
+}
 export async function labelPdf(row){
   const pdf=await PDFDocument.create();
   const api=row.environment==="test"?genikiSandbox:genikiLive;
@@ -325,9 +330,10 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       if(f.get("flyer")!=="yes"||f.get("wishes")!=="yes"||names.length!==check.details.samples||String((await packingOrderSummary(admin,pending.orderId))?.note||"").trim()!==f.get("note"))throw Error("Confirm packing checks before printing.");
       await db.packingAudit.update({where:{id:check.id},data:{details:{...check.details,packed:true,giftNames:names,notesConfirmed:true,wishesConfirmed:true}}});
     }
-    const pdf=await labelPdf(row);
+    const prepared=!!check?.details?.early&&f.get("combined")==="yes"&&f.get("prepared")==="yes";
+    const pdf=prepared?null:await labelPdf(row);
     await db.packingAudit.create({data:audit(pending,"reprint",{voucher:row.voucher})});
-    return {withQR:!!check?.details?.early&&f.get("combined")==="yes",printSession:pending.id,pdf,documentName:"Shipping label"};
+    return {prepared,labels,earlyPrint:!!check?.details?.early,withQR:!!check?.details?.early&&f.get("combined")==="yes",printSession:pending.id,pdf,documentName:"Shipping label"};
   }
   if(intent==="label"){
     const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,action:"product_check"}});
