@@ -1,4 +1,4 @@
-import {confirmPickup,pickupStatusQuery} from "./pickup-confirmation";
+import {confirmPickup,pickupStatusQuery,acceptedPickupReview,assertPickupAccepted} from "./pickup-confirmation";
 import {selectedGifts,packedGifts} from "./gift-profile";
 import {priorLabel,matchesChoice,acceptsPackedParcel,packedContents} from "./reopened-order";
 import {metrics,pickupCode} from "./packing-metrics";
@@ -211,7 +211,9 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
     console.info("PACKING_RELEASE_BATCH",{shop,employeeId,releasedCount:result.releasedCount});
     return result;
   }
-  async function checkPickup(id){
+  async function checkPickup(pending){
+    const id=pending.orderId;
+    const check=await db.packingAudit.findFirst({where:{shop,sessionId:pending.id,orderId:id,action:"product_check"}});
     let last;
     const ready=await confirmPickup(async()=>{
       const {data}=await adminGraphql(admin,pickupStatusQuery,{id});
@@ -219,7 +221,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       if(order?.id!==id)return null;
       last=order;
       return order;
-    });
+    },undefined,acceptedPickupReview(pending,check));
     if(!ready)console.warn("PACKING_PICKUP_UNCONFIRMED",JSON.stringify({
       status:last?.displayFulfillmentStatus,
       groups:last?.fulfillmentOrders?.nodes?.map(g=>[g.status,g.deliveryMethod?.methodType,g.supportedActions?.map(a=>a.action)])
@@ -255,18 +257,17 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
       const checked=verifyPackingChecks(lines,checks);
       if(String(order.note||"").trim()!==String(f.get("note")||"").trim())throw new Error("Order notes changed or were not confirmed. Reload.");
       if(Number(f.get("samples")||0)!==giftSampleCount(lines)||f.get("wishes")!=="yes")throw new Error("Confirm samples and wishes card before marking ready.");
-      await db.$transaction(async tx=>{
+      const receipt=await db.$transaction(async tx=>{
         const claimed=await tx.packingStationPending.updateMany({where:{shop,id:pending.id,employeeId,state:"queued",carrier:PICKUP},data:{state:"issuing",pickupDate:null}});
         if(!claimed.count)throw new Error("Pickup already being processed.");
-        await tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,giftNames:selectedGifts(f,giftSampleCount(lines),true),samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
+        return tx.packingAudit.create({data:audit(pending,"product_check",{manual:checked.manual,units:checked.units,scanned:checked.scanned,notesConfirmed:true,giftNames:selectedGifts(f,giftSampleCount(lines),true),samples:giftSampleCount(lines),wishesConfirmed:true,pickup:true})});
       });
       try{
         // Shopify sends the native Ready for Pickup notification. Never create a fulfillment or voucher here.
         const {data}=await adminGraphql(admin,`mutation($input:FulfillmentOrderLineItemsPreparedForPickupInput!){fulfillmentOrderLineItemsPreparedForPickup(input:$input){userErrors{field message}}}`,{input:{lineItemsByFulfillmentOrder:groups}});
-        const errors=data?.fulfillmentOrderLineItemsPreparedForPickup?.userErrors;
-        if(!Array.isArray(errors)||errors.length)throw new Error(errors?.map(e=>e.message).join(" · ")||"Pickup response uncertain.");
-        if(!await checkPickup(id))
-          throw new Error("Shopify has not yet confirmed Ready for pickup.");
+        assertPickupAccepted(data);
+        // Persist successful preparation before local completion. No second Shopify mutation.
+        await db.packingAudit.update({where:{id:receipt.id},data:{details:{...receipt.details,pickupAccepted:true}}});
         return await finishPickup(pending);
       }catch(e){await db.packingStationPending.updateMany({where:{shop,id:pending.id,state:"issuing"},data:{state:"review",message:String(e.message).slice(0,1000)}});return {error:e.message};}
     }
@@ -320,7 +321,7 @@ export async function packingAction(admin,shop,f,{defer=false}={}){
   if(!pending||pending.id!==String(f.get("sessionId")||""))throw new Error("Packing session changed. Reload.");
   if(pending.carrier===PICKUP){
     if(intent!=="recover"||!["issuing","review"].includes(pending.state))throw new Error("Review pickup in Shopify. No courier operation is allowed.");
-    if(!await checkPickup(pending.orderId))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
+    if(!await checkPickup(pending))throw new Error("Shopify has not confirmed pickup readiness. Check the order in Shopify; this button does not resend a notification.");
     return finishPickup(pending);
   }
   if(intent==="recover"){
