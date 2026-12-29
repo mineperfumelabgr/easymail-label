@@ -18,20 +18,17 @@ export function useParcelPreview(pending,direct,started){
     let phase="qr";
     async function prepare(){
       try{
-        const source=fetchQR(id,()=>{},fetch,undefined,{kind:"voucher",attempts:2,signal}).catch(()=>null);
-        const qr=await fetchQR(id,attempt=>update({phase,attempt}),fetch,undefined,{signal,attempts:round?3:18});
-        signal.throwIfAborted();
-        phase="voucher";
-        update({phase});
-        const voucher=await source;
-        if(!voucher)throw Error("Voucher unavailable");
+        const [voucher,qr]=await Promise.all([
+          fetchQR(id,()=>{},fetch,undefined,{kind:"voucher",attempts:2,signal}).catch(error=>{phase="voucher";throw error}),
+          fetchQR(id,attempt=>update({phase,attempt}),fetch,undefined,{signal,attempts:round?3:18})
+        ]);
         signal.throwIfAborted();
         phase="compose";
         update({phase});
         const settings={...printerSettings(),compression:"raw"};
         const jobs=await combinedJobs(voucher,qr,settings,()=>{});
         update({phase:"ready",jobs,settings,qr});
-      }catch{update({phase:"failed",failedAt:phase})}
+      }catch{update({phase:"failed",failedAt:phase});controller.abort()}
     }
     prepare();
     return ()=>controller.abort();
